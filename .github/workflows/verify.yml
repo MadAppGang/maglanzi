@@ -38,7 +38,7 @@ jobs:
           git diff --check HEAD^ HEAD
       - name: Build and verify app and DMG
         env:
-          OLANZI_SIGNING_IDENTITY: '-'
+          MOLANZI_SIGNING_IDENTITY: '-'
         run: make release
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:

@@ -80,7 +80,7 @@ const timeLabel = (stamp) => {
 function readProfiles() {
   try {
     const parsed = JSON.parse(
-      localStorage.getItem("olanzi.profiles.v1") || "[]",
+      localStorage.getItem("molanzi.profiles.v1") || "[]",
     );
     return Array.isArray(parsed)
       ? parsed
@@ -100,7 +100,7 @@ function readProfiles() {
 }
 function persistProfiles() {
   try {
-    localStorage.setItem("olanzi.profiles.v1", JSON.stringify(state.profiles));
+    localStorage.setItem("molanzi.profiles.v1", JSON.stringify(state.profiles));
     return true;
   } catch {
     toast("Browser storage is unavailable; export a JSON backup.", true);
@@ -226,7 +226,7 @@ function render() {
   };
   document.querySelector("#app").innerHTML = `
     <header class="app-bar">
-      <a class="brand" href="#" data-action="home" aria-label="Olanzi home">OLANZI</a>
+      <a class="brand" href="#" data-action="home" aria-label="Molanzi home">MOLANZI</a>
       <nav class="main-nav" aria-label="Main navigation">${[
         ["keymap", "keys", "Key mapping"],
         ["tester", "test", "Key tester"],
@@ -325,8 +325,8 @@ function devicePage() {
   const heartbeat = d?.heartbeat;
   return `<div class="device-info-grid"><section class="surface"><div class="section-heading"><h2>Vibe Key <span class="muted">AU05</span></h2><span class="subtle-tag">${d?.demo ? "Simulated device" : "USB receiver"}</span></div><div class="device-identity">${icon("device")}<div><h3>Your creative companion</h3><p>3 keys · 1 knob · 6 actions</p></div></div><dl class="info-list"><div><dt>Receiver</dt><dd>${connected() ? "Connected" : "Not connected"}</dd></div><div><dt>Device status</dt><dd>${d?.online === true ? "Online" : d?.online === false ? "Offline / asleep" : "Not confirmed yet"}</dd></div><div><dt>Firmware</dt><dd>${escapeHTML(d?.device?.firmware || "Not read yet")}</dd></div><div><dt>Battery</dt><dd>${d?.device?.battery == null ? "Not read yet" : `${escapeHTML(d.device.battery)}%`}</dd></div><div><dt>Connection</dt><dd>${d?.demo ? "Local simulation" : "Local USB · vendor channel"}</dd></div></dl><button class="button ${connected() ? "secondary" : "primary"}" data-action="${connected() ? "disconnect" : "connect"}"${disabled(state.busy)}>${icon("plug")}${connected() ? "Disconnect device" : "Connect Vibe Key"}</button></section>
   <section class="surface"><div class="section-heading"><h2>Background keepalive</h2><span class="subtle-tag ${heartbeat?.enabled ? "pink-text" : ""}">${heartbeat?.enabled ? "Running" : "Stopped"}</span></div><div class="heartbeat-visual"><svg viewBox="0 0 300 65" aria-hidden="true"><path d="M0 35H80L98 35 112 10 130 56 148 20 163 35H300"/></svg><span>1<span> per second</span></span></div><p class="body-copy">Once connected, it sends the same heartbeat as Studio every second. It keeps sending after the browser page closes, as long as the local service is running.</p><dl class="info-list"><div><dt>Last sent</dt><dd>${timeLabel(heartbeat?.lastSent)}</dd></div><div><dt>Device status check</dt><dd>Separate query · every 2 seconds</dd></div></dl><div class="inline-note">${icon("info")}<p>A sent heartbeat does not mean the device is online. Device status is confirmed by a separate query; whether this prevents long sleeps still needs extended testing.</p></div></section></div>
-  ${fnPanel()}<section class="surface"><div class="section-heading"><h2>Connection help</h2></div><div class="help-steps"><div><span>01</span><h3>Plug in the receiver</h3><p>Connect the AU05 USB receiver to this Mac.</p></div><div><span>02</span><h3>Turn on the Vibe Key</h3><p>If the device is off, hold the power button to turn it on, then click "Reload".</p></div><div><span>03</span><h3>Start mapping</h3><p>Pick a control, assign a key code, then apply the changes to the device.</p></div></div><p class="help-footnote">If you see "permission denied", check Input Monitoring under macOS Privacy &amp; Security; if you see "device busy", check for other capture or device tools. Olanzi shows the actual error.</p></section>
-  <section class="surface roadmap"><span class="panel-eyebrow">BUILT TO GROW</span><h2>More than remapping.</h2><p>Olanzi is a lightweight device workspace. It currently supports key mapping and background keepalive; lighting, device settings and more workflows will follow as the protocol is verified.</p></section>`;
+  ${fnPanel()}<section class="surface"><div class="section-heading"><h2>Connection help</h2></div><div class="help-steps"><div><span>01</span><h3>Plug in the receiver</h3><p>Connect the AU05 USB receiver to this Mac.</p></div><div><span>02</span><h3>Turn on the Vibe Key</h3><p>If the device is off, hold the power button to turn it on, then click "Reload".</p></div><div><span>03</span><h3>Start mapping</h3><p>Pick a control, assign a key code, then apply the changes to the device.</p></div></div><p class="help-footnote">If you see "permission denied", check Input Monitoring under macOS Privacy &amp; Security; if you see "device busy", check for other capture or device tools. Molanzi shows the actual error.</p></section>
+  <section class="surface roadmap"><span class="panel-eyebrow">BUILT TO GROW</span><h2>More than remapping.</h2><p>Molanzi is a lightweight device workspace. It currently supports key mapping and background keepalive; lighting, device settings and more workflows will follow as the protocol is verified.</p></section>`;
 }
 function testerPage() {
   return `<section class="surface tester"><div class="section-heading"><div><span class="panel-eyebrow">KEY TESTER</span><h2>See every input.</h2></div><span class="subtle-tag">Browser input test</span></div><p class="body-copy">Tests the keyboard events this page receives, from the Vibe Key and any other keyboard. It cannot tell input sources apart, and macOS may intercept some system shortcuts.</p><div class="test-stage ${state.testing ? "listening" : ""}" tabindex="0" id="test-stage" aria-label="Key test area"><span class="test-icon">${icon("test")}</span><strong>${state.testing ? "Waiting for a key…" : "Ready to try it?"}</strong><p>${state.testing ? "Keep this page focused · Esc ends the test" : "Once started, press the three keys in turn, then press and twist the knob."}</p><div id="pressed-keys" aria-live="polite"></div></div><div class="tester-actions"><button class="button primary" data-action="toggle-test">${state.testing ? "End test" : "Start test"}${icon("arrow")}</button><button class="button secondary" data-action="clear-test">Clear history</button><span class="muted">With the bridge off, macOS ignores 0x01; Mac Fn usually produces no keydown event in the page.</span></div><div class="test-history"><div class="section-heading"><h3>Recent input</h3><span class="muted">Up to 20 entries, this page only</span></div><div id="test-events">${eventsMarkup()}</div></div></section>`;
@@ -568,7 +568,7 @@ const actions = {
       const url = URL.createObjectURL(blob);
       const anchor = document.createElement("a");
       anchor.href = url;
-      anchor.download = "olanzi-au05.json";
+      anchor.download = "molanzi-au05.json";
       anchor.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
       toast("Current mapping exported (including the unapplied draft).");
@@ -586,7 +586,7 @@ const actions = {
   }),
   "fn-permissions": () => operate(async () => {
     state.device = await api("fn/permissions", {});
-    toast("In System Settings, grant access to the terminal running Olanzi; restart the terminal and service if needed.");
+    toast("In System Settings, grant access to the terminal running Molanzi; restart the terminal and service if needed.");
   }),
   "toggle-test": () => {
     state.testing = !state.testing;
@@ -693,7 +693,7 @@ try {
   }
 } catch {
   if (!state.busy && state.generation === initialGeneration) {
-    state.error = "Cannot reach the local service. Run python3 olanzi.py, then reopen this page.";
+    state.error = "Cannot reach the local service. Run python3 molanzi.py, then reopen this page.";
     state.errorSource = "network";
     render();
   }
@@ -749,7 +749,7 @@ setInterval(async () => {
     const changed = state.device?.connected || !state.error;
     if (state.device)
       state.device = { ...state.device, connected: false, online: null };
-    state.error = "Lost connection to the local service. Check the terminal running Olanzi.";
+    state.error = "Lost connection to the local service. Check the terminal running Molanzi.";
     state.errorSource = "network";
     if (changed && !document.querySelector("dialog[open]")) render();
   }

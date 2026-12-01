@@ -1,7 +1,7 @@
 """Answers transcription requests on 127.0.0.1:8766 with the app's own code.
 
 POST / {"model": "provider:model", "case": id} returns {"text", "error", "first", "total", "seconds"}.
-Local models (local:<id>, as Olanzi names them) run one at a time, as on the Mac; cloud models run
+Local models (local:<id>, as Molanzi names them) run one at a time, as on the Mac; cloud models run
 side by side. The runner in runner/ calls the app's transcription code; keys come from the file
 tools/test-keys.py writes and are never printed. Build it first: swift build -c release --package-path runner
 """

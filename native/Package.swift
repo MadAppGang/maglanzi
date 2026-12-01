@@ -2,12 +2,12 @@
 import PackageDescription
 
 let package = Package(
-    name: "Olanzi",
+    name: "Molanzi",
     defaultLocalization: "en",
     platforms: [.macOS(.v14)],
-    products: [.executable(name: "Olanzi", targets: ["OlanziApp"]),
+    products: [.executable(name: "Molanzi", targets: ["MolanziApp"]),
                // For the benches in bench/, which run models with the app's own code.
-               .library(name: "OlanziVoice", targets: ["OlanziVoice", "OlanziCore"])],
+               .library(name: "MolanziVoice", targets: ["MolanziVoice", "MolanziCore"])],
     dependencies: [
         .package(url: "https://github.com/teunlao/swift-ai-sdk", exact: "0.20.0")
     ],
@@ -25,15 +25,15 @@ let package = Package(
                       url: "https://github.com/ggml-org/llama.cpp/releases/download/b12859/llama-b12859-xcframework.zip",
                       checksum: "de76875e8dca4e47fb9d99d3d1c6dd37c266b80d91aaeb35978b0a3f8283a01f"),
         .target(name: "LocalText", dependencies: ["llama"], exclude: ["LICENSE.llama"]),
-        .target(name: "OlanziCore"),
-        .target(name: "OlanziVoice", dependencies: ["OlanziCore", "TranscribeCpp", "LocalText"] + [
+        .target(name: "MolanziCore"),
+        .target(name: "MolanziVoice", dependencies: ["MolanziCore", "TranscribeCpp", "LocalText"] + [
             "SwiftAISDK", "AISDKProvider", "AISDKProviderUtils", "OpenAIProvider", "AnthropicProvider", "GoogleProvider", "GroqProvider",
             "DeepgramProvider", "ElevenLabsProvider", "MistralProvider", "OpenAICompatibleProvider"
         ].map { .product(name: $0, package: "swift-ai-sdk") }),
-        .executableTarget(name: "OlanziApp", dependencies: ["OlanziCore", "OlanziVoice"]),
-        .testTarget(name: "OlanziCoreTests", dependencies: ["OlanziCore"]),
-        .testTarget(name: "OlanziVoiceTests", dependencies: ["OlanziVoice", "LocalText", "OlanziCore", .product(name: "AISDKProvider", package: "swift-ai-sdk")]),
-        .testTarget(name: "OlanziAppTests", dependencies: ["OlanziApp", "OlanziCore", "OlanziVoice"]),
+        .executableTarget(name: "MolanziApp", dependencies: ["MolanziCore", "MolanziVoice"]),
+        .testTarget(name: "MolanziCoreTests", dependencies: ["MolanziCore"]),
+        .testTarget(name: "MolanziVoiceTests", dependencies: ["MolanziVoice", "LocalText", "MolanziCore", .product(name: "AISDKProvider", package: "swift-ai-sdk")]),
+        .testTarget(name: "MolanziAppTests", dependencies: ["MolanziApp", "MolanziCore", "MolanziVoice"]),
     ],
     swiftLanguageModes: [.v5]
 )

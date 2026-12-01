@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Keeps provider API keys for tests and benches in one local file, outside the repository.
 
-The file is ~/.config/olanzi/test-keys.env (or $OLANZI_TEST_KEYS), readable only by its owner,
+The file is ~/.config/molanzi/test-keys.env (or $MOLANZI_TEST_KEYS), readable only by its owner,
 one PROVIDER=key line per provider. Provider names are the app's: openAI, anthropic, google, ...
 
   python3 tools/test-keys.py import           copy every key the app has saved in the Keychain
@@ -20,11 +20,11 @@ import subprocess
 import sys
 
 PROVIDERS = ["openAI", "groq", "google", "deepgram", "elevenLabs", "mistral", "anthropic", "openRouter"]
-SERVICE = "com.mrcroxx.olanzi.voice"
+SERVICE = "com.madappgang.molanzi.voice"
 
 
 def path():
-    return pathlib.Path(os.environ.get("OLANZI_TEST_KEYS") or "~/.config/olanzi/test-keys.env").expanduser()
+    return pathlib.Path(os.environ.get("MOLANZI_TEST_KEYS") or "~/.config/molanzi/test-keys.env").expanduser()
 
 
 def load():
@@ -45,7 +45,7 @@ def save(keys):
     file = path()
     file.parent.mkdir(parents=True, exist_ok=True)
     os.chmod(file.parent, 0o700)
-    text = "# Provider API keys for Olanzi tests and benches. Keep this file private.\n"
+    text = "# Provider API keys for Molanzi tests and benches. Keep this file private.\n"
     text += "".join("%s=%s\n" % (name, keys[name]) for name in sorted(keys))
     descriptor = os.open(file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(descriptor, "w") as handle:

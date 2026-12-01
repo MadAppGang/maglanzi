@@ -2,8 +2,8 @@
 import time
 import unittest
 from unittest.mock import Mock
-from olanzi_device import DeviceController, DeviceWorker, DemoTransport, DeviceError
-from olanzi_fn import FnBridge
+from molanzi_device import DeviceController, DeviceWorker, DemoTransport, DeviceError
+from molanzi_fn import FnBridge
 
 
 class IntegrationTests(unittest.TestCase):

@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-export OLANZI_SIGNING_IDENTITY ?= auto
+export MOLANZI_SIGNING_IDENTITY ?= auto
 
 .PHONY: help dev build release dmg notarized-release notarize test check-docs
 
@@ -12,7 +12,7 @@ help:
 	@echo "make notarize NOTARIZE_PATH=path  Notarize and staple one signed .app or .dmg"
 	@echo "make test        Run the Swift tests"
 	@echo "make check-docs  Check the docs (English only, links, nav)"
-	@echo "Signing picks the only certificate automatically; set OLANZI_SIGNING_IDENTITY=<certificate name> to choose one"
+	@echo "Signing picks the only certificate automatically; set MOLANZI_SIGNING_IDENTITY=<certificate name> to choose one"
 
 # Launch only after a successful build, so a failed build never opens a stale app.
 dev: build

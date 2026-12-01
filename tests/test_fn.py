@@ -4,7 +4,7 @@ import types
 import unittest
 from unittest.mock import Mock, patch
 
-from olanzi_fn import FnBridge, MacFnBackend, FN_FLAG, decode_fn_report, fn_event_flags
+from molanzi_fn import FnBridge, MacFnBackend, FN_FLAG, decode_fn_report, fn_event_flags
 
 
 PRESS = bytes([0, 0, 1, 0, 0, 0, 0, 0])
@@ -189,13 +189,13 @@ class BridgeTests(unittest.TestCase):
 
     def test_no_idle_timeout_cuts_off_long_press(self):
         self.native.on_report(3, PRESS)
-        with patch("olanzi_fn.time.monotonic", return_value=1e12):
+        with patch("molanzi_fn.time.monotonic", return_value=1e12):
             self.bridge.pump()
         self.assertEqual(self.native.posted, [True])
         self.assertTrue(self.bridge.snapshot()["pressed"])
 
     def test_disabled_and_demo_never_load_native_libraries(self):
-        with patch("olanzi_fn.MacFnBackend", side_effect=AssertionError("must not access hardware")):
+        with patch("molanzi_fn.MacFnBackend", side_effect=AssertionError("must not access hardware")):
             bridge = FnBridge()
             bridge.synchronize(True, True)
             bridge.pump()

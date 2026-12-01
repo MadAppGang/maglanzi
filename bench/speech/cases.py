@@ -1,7 +1,7 @@
-"""Writes private/cases.jsonl from the recordings Olanzi kept in its dictation history.
+"""Writes private/cases.jsonl from the recordings Molanzi kept in its dictation history.
 
 One case per recording that has audio, did not fail and lasts at least a second. The recordings stay
-where Olanzi keeps them; the cases only name them. Run with: python3 -I cases.py [--limit N]
+where Molanzi keeps them; the cases only name them. Run with: python3 -I cases.py [--limit N]
 """
 import json
 import pathlib
@@ -9,7 +9,7 @@ import sys
 import wave
 
 HERE = pathlib.Path(__file__).resolve().parent
-FOLDER = pathlib.Path.home() / "Library/Application Support/Olanzi"
+FOLDER = pathlib.Path.home() / "Library/Application Support/Molanzi"
 history = json.loads((FOLDER / "dictation-history.json").read_text(encoding="utf-8"))
 limit = int(sys.argv[sys.argv.index("--limit") + 1]) if "--limit" in sys.argv else None
 

@@ -13,7 +13,7 @@
 
 ---
 
-> Scope update (2026-09-21): the early standard-HID observations below apply to the state without Studio's dedicated heartbeat. Later testing found that sending this heartbeat from Olanzi stops direct standard-key injection and produces vendor events, requiring host forwarding even for ordinary keys. Original records are retained; see [07 §4](07-heartbeat-investigation.md) for the new comparison and field definitions.
+> Scope update (2026-09-21): the early standard-HID observations below apply to the state without Studio's dedicated heartbeat. Later testing found that sending this heartbeat from Molanzi stops direct standard-key injection and produces vendor events, requiring host forwarding even for ordinary keys. Original records are retained; see [07 §4](07-heartbeat-investigation.md) for the new comparison and field definitions.
 
 ## 0. Conclusions at a Glance (read this first)
 

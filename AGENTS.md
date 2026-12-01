@@ -59,13 +59,13 @@ Chinese docs and the language switch are gone.
 ├── Makefile                       ← make dev / build / release / test / check-docs
 ├── native/                        ← Molanzi, the native macOS app (Swift package)
 │   ├── Package.swift
-│   ├── Sources/OlanziApp          ← SwiftUI/AppKit app
-│   ├── Sources/OlanziCore         ← device protocol, HID transport, host actions, input runtime
-│   ├── Sources/OlanziVoice        ← dictation
+│   ├── Sources/MolanziApp          ← SwiftUI/AppKit app
+│   ├── Sources/MolanziCore         ← device protocol, HID transport, host actions, input runtime
+│   ├── Sources/MolanziVoice        ← dictation
 │   ├── Sources/LocalText, TranscribeCpp  ← on-device text and speech models
 │   └── Tests/                     ← Swift tests (make test)
 ├── vibekey.py                     ← standalone protocol/research tool (single file, no third-party deps)
-├── olanzi.py, olanzi_*.py         ← legacy Python workspace prototype (daemon, device, Fn, settings)
+├── molanzi.py, molanzi_*.py         ← legacy Python workspace prototype (daemon, device, Fn, settings)
 ├── web/                           ← legacy web UI for the Python prototype
 ├── tests/                         ← Python tests (python3 -m unittest discover -s tests) and
 │                                    frontend test (npm test)

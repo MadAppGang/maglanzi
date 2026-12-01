@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 import unittest
 
-from olanzi_device import (ALLOWED_CODES, DEFAULT_CODES, DemoTransport, DeviceController,
+from molanzi_device import (ALLOWED_CODES, DEFAULT_CODES, DemoTransport, DeviceController,
                            DeviceError, DeviceWorker, MacHIDTransport,
                            matches_reply, parse_entries, STUDIO_HEARTBEAT)
 
@@ -294,7 +294,7 @@ class NativeLifecycleTests(unittest.TestCase):
     def test_only_vendor_interface_opens_and_every_reference_is_released(self):
         api, events = self.fake_api({1: 1, 2: 0xFFFC, 3: 0xC})
         transport = MacHIDTransport()
-        with patch.dict("sys.modules", {"vibekey": api}), patch("olanzi_device.sys.platform", "darwin"):
+        with patch.dict("sys.modules", {"vibekey": api}), patch("molanzi_device.sys.platform", "darwin"):
             transport.open()
             self.assertEqual([event for event in events if event[0] == "open"], [("open", 102)])
             self.assertIn(("removal-callback", 3), events)
@@ -313,7 +313,7 @@ class NativeLifecycleTests(unittest.TestCase):
 
     def test_multiple_receivers_are_rejected_without_opening_any(self):
         api, events = self.fake_api({1: 0xFFFC, 2: 0xFFFC})
-        with patch.dict("sys.modules", {"vibekey": api}), patch("olanzi_device.sys.platform", "darwin"):
+        with patch.dict("sys.modules", {"vibekey": api}), patch("molanzi_device.sys.platform", "darwin"):
             with self.assertRaisesRegex(DeviceError, "Connect only one"):
                 MacHIDTransport().open()
         self.assertFalse(any(event[0] == "open" for event in events))
@@ -322,7 +322,7 @@ class NativeLifecycleTests(unittest.TestCase):
 
     def test_open_permission_failure_is_explicit_and_releases_device(self):
         api, events = self.fake_api({1: 0xFFFC}, 0xE00002E2)
-        with patch.dict("sys.modules", {"vibekey": api}), patch("olanzi_device.sys.platform", "darwin"):
+        with patch.dict("sys.modules", {"vibekey": api}), patch("molanzi_device.sys.platform", "darwin"):
             with self.assertRaisesRegex(DeviceError, "Permission denied.*Input Monitoring"):
                 MacHIDTransport().open()
         self.assertIn(("release-cf", 101), events)
@@ -333,7 +333,7 @@ class NativeLifecycleTests(unittest.TestCase):
         lookup = api.prop_int
         api.prop_int = lambda dev, key: lookup(dev, key) if dev == 101 else (
             (_ for _ in ()).throw(RuntimeError("simulated property error")))
-        with patch.dict("sys.modules", {"vibekey": api}), patch("olanzi_device.sys.platform", "darwin"):
+        with patch.dict("sys.modules", {"vibekey": api}), patch("molanzi_device.sys.platform", "darwin"):
             with self.assertRaises(RuntimeError):
                 MacHIDTransport().open()
         self.assertIn(("release-cf", 101), events)
@@ -374,7 +374,7 @@ class ProtocolTests(unittest.TestCase):
             cf=SimpleNamespace(CFRunLoopRunInMode=runloop),
             iok=SimpleNamespace(IOHIDDeviceSetReport=lambda dev, kind, rid, buf, size:
                                 sent.append((clock[0], bytes(buf[:size]))) or 0))
-        with patch("olanzi_device.time.monotonic", side_effect=lambda: clock[0]):
+        with patch("molanzi_device.time.monotonic", side_effect=lambda: clock[0]):
             with self.assertRaisesRegex(DeviceError, "reply timed out"):
                 transport.exchange(bytes([1, 6, 0x50, 1, 0]), 0x11, 0, timeout=2.2)
         heartbeats = [(timestamp, wire) for timestamp, wire in sent if wire[1:6] == STUDIO_HEARTBEAT]

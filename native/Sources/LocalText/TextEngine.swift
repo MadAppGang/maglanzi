@@ -71,7 +71,7 @@ public final class TextEngine: @unchecked Sendable {
     public static let shared = TextEngine()
     static let idleSeconds = 900.0
     static let maximumTokens = 32_768
-    private let queue = DispatchQueue(label: "olanzi.local-text", qos: .userInitiated)
+    private let queue = DispatchQueue(label: "molanzi.local-text", qos: .userInitiated)
     private var loaded: (path: String, model: OpaquePointer)?
     private var lastUse = Date()
     /// Stays loaded while idle.

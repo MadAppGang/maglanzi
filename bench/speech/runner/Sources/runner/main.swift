@@ -1,6 +1,6 @@
 import Foundation
-import OlanziCore
-import OlanziVoice
+import MolanziCore
+import MolanziVoice
 
 // One JSON request per line on standard input: {"id", "provider", "model", "audio"} with the path of
 // a WAV file. One JSON answer per line on standard output, tagged with the same id, in any order.
@@ -10,7 +10,7 @@ struct Answer: Encodable { var id: String; var text = ""; var error: String?; va
 final class Clock: @unchecked Sendable { var first: Date? }
 
 func keys() -> [String: String] {
-    let path = ProcessInfo.processInfo.environment["OLANZI_TEST_KEYS"] ?? "~/.config/olanzi/test-keys.env"
+    let path = ProcessInfo.processInfo.environment["MOLANZI_TEST_KEYS"] ?? "~/.config/molanzi/test-keys.env"
     guard let text = try? String(contentsOfFile: (path as NSString).expandingTildeInPath, encoding: .utf8) else { return [:] }
     var found: [String: String] = [:]
     for line in text.split(whereSeparator: \.isNewline) where !line.hasPrefix("#") {

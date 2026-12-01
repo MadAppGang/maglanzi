@@ -1,6 +1,6 @@
 ---
 name: dictation-bench
-description: Builds and runs personal benchmarks for Olanzi dictation with madbench — which speech-to-text model transcribes your own recordings best (local models on this Mac against cloud models, scored by word error rate against a reference the strongest cloud models agree on), and which text model cleans up the transcript best (your own test cases, local GGUF models including ones LM Studio or Ollama downloaded, and cloud models). Use when someone wants to choose a speech or cleanup model, add a model to a comparison, write or fix test cases, or rerun or read either bench.
+description: Builds and runs personal benchmarks for Molanzi dictation with madbench — which speech-to-text model transcribes your own recordings best (local models on this Mac against cloud models, scored by word error rate against a reference the strongest cloud models agree on), and which text model cleans up the transcript best (your own test cases, local GGUF models including ones LM Studio or Ollama downloaded, and cloud models). Use when someone wants to choose a speech or cleanup model, add a model to a comparison, write or fix test cases, or rerun or read either bench.
 ---
 
 # Dictation benches
@@ -34,7 +34,7 @@ a case into an issue or a commit, and never print an API key.
 | `bench/text-cleanup/results.py` | yes | Copies a report's numbers and every answer into `private/results.json` |
 | `bench/text-cleanup/runner/` | yes | A small Swift program around the app's own text engine (`native/Sources/LocalText`, linked) |
 | `bench/text-cleanup/*.experiment.yaml` | yes | One variant per model, plus the `raw` and `oracle` controls |
-| `tools/test-keys.py` | yes | Keeps provider keys in `~/.config/olanzi/test-keys.env` (mode 600), outside the repository |
+| `tools/test-keys.py` | yes | Keeps provider keys in `~/.config/molanzi/test-keys.env` (mode 600), outside the repository |
 | `private/cases.jsonl` | no | Your test set, one case per line |
 | `private/known_bad.jsonl` | no | Wrong answers that must fail (optional, recommended) |
 | `private/instructions-style.txt`, `private/dictionary.json` | no | The instructions and dictionary of your own dictation preset |
@@ -52,7 +52,7 @@ a case into an issue or a commit, and never print an API key.
 ## 1. Write the test set
 
 Aim for 50–80 cases. Take about a third from your real dictations and invent the rest to cover what
-your history lacks. Your history is in `~/Library/Application Support/Olanzi/dictation-history.json`:
+your history lacks. Your history is in `~/Library/Application Support/Molanzi/dictation-history.json`:
 each record has `raw` (what the speech model heard) and `text` (what you kept). Use `raw` as the
 input; write the expected text yourself from the rules of the profile. The app's own cleaned text is
 a hint, not the answer.
@@ -109,14 +109,14 @@ same points, so it hides real differences; relax its check.
 ## 2. Copy your dictation preset
 
 - `private/instructions-style.txt`: the instructions of the dictation you use, copied verbatim from
-  the dictation's settings in Olanzi.
-- `private/dictionary.json`: its dictionary as a JSON list of strings, e.g. `["Kubernetes", "Olanzi"]`.
+  the dictation's settings in Molanzi.
+- `private/dictionary.json`: its dictionary as a JSON list of strings, e.g. `["Kubernetes", "Molanzi"]`.
 
 ## 3. Write the prompts from the app's code
 
 ```bash
 cd native
-OLANZI_BENCH_PRIVATE=$PWD/../bench/text-cleanup/private swift test --filter BenchPromptsTests
+MOLANZI_BENCH_PRIVATE=$PWD/../bench/text-cleanup/private swift test --filter BenchPromptsTests
 ```
 
 This writes `private/prompts.json`: the system prompt of each profile exactly as a dictation builds
@@ -135,16 +135,16 @@ List each model in `private/models.json`:
 
 ```json
 {
-  "gemma-4-e4b": {"path": "~/Library/Application Support/Olanzi/Models/gemma-4-E4B-it-qat-UD-Q4_K_XL.gguf", "format": "gemma"},
+  "gemma-4-e4b": {"path": "~/Library/Application Support/Molanzi/Models/gemma-4-E4B-it-qat-UD-Q4_K_XL.gguf", "format": "gemma"},
   "qwen2.5": {"path": "~/.ollama/models/blobs/sha256-…", "format": "embedded"}
 }
 ```
 
-- Models downloaded in Olanzi are in `~/Library/Application Support/Olanzi/Models/`; use the format
-  the app lists for them in `native/Sources/OlanziVoice/LocalModels.swift`.
+- Models downloaded in Molanzi are in `~/Library/Application Support/Molanzi/Models/`; use the format
+  the app lists for them in `native/Sources/MolanziVoice/LocalModels.swift`.
 - Any other GGUF chat model works with `"format": "embedded"`: the engine then uses the chat template
   stored in the file, with thinking turned off for the Gemma 4 and ChatML families. The Models page in
-  Olanzi lists the GGUF models LM Studio, Ollama and the Hugging Face cache already hold; "Show in
+  Molanzi lists the GGUF models LM Studio, Ollama and the Hugging Face cache already hold; "Show in
   Finder" on a row gives the path.
 - MLX models cannot run: the engine runs GGUF only.
 
@@ -154,12 +154,12 @@ the user message, streamed so it measures the first token and the total time. It
 the app. Keys:
 
 ```bash
-python3 tools/test-keys.py import            # copies the keys Olanzi saved; macOS asks once per key
+python3 tools/test-keys.py import            # copies the keys Molanzi saved; macOS asks once per key
 python3 tools/test-keys.py set openRouter    # or type one in; nothing is echoed
 python3 tools/test-keys.py status            # which providers have a key; never prints one
 ```
 
-Exact model ids: `cd native && OLANZI_LIVE_KEYS=1 swift test --filter testRealProviders` prints every
+Exact model ids: `cd native && MOLANZI_LIVE_KEYS=1 swift test --filter testRealProviders` prints every
 model each provider with a key offers. Cloud calls cost money: say so before a full run, and run one
 case per model first.
 
@@ -260,9 +260,9 @@ cases, and the median time per profile, read from the report. Then check before 
 
 # Speech-to-text bench
 
-Measures how closely each speech model transcribes your own dictations. Olanzi keeps recordings when
+Measures how closely each speech model transcribes your own dictations. Molanzi keeps recordings when
 "Keep audio" is on in the History page; they are in
-`~/Library/Application Support/Olanzi/dictation-audio/`. Nobody writes the right transcripts by hand:
+`~/Library/Application Support/Molanzi/dictation-audio/`. Nobody writes the right transcripts by hand:
 the strongest cloud models transcribe every recording, the transcript they agree on becomes the
 reference, and every other model is scored against it. A recording where they do not agree is not scored.
 
@@ -271,7 +271,7 @@ Personal files stay in `bench/speech/private/` (git-ignored): the case list, the
 | File | What it does |
 |---|---|
 | `bench/speech/cases.py` | Writes `private/cases.jsonl`: one case per kept recording of at least a second that did not fail |
-| `bench/speech/runner/` | Swift program that transcribes with the app's own code (`RecordingTranscriber` in `native/Sources/OlanziVoice`): the same local engine and the same cloud requests as a dictation |
+| `bench/speech/runner/` | Swift program that transcribes with the app's own code (`RecordingTranscriber` in `native/Sources/MolanziVoice`): the same local engine and the same cloud requests as a dictation |
 | `bench/speech/serve.py` | Answers on `127.0.0.1:8766`; runs local models one at a time after one unmeasured warm-up pass, cloud models side by side |
 | `bench/speech/adapter.py` | madbench's harness binary; controls `reference` (returns the reference) and `nothing` (empty) |
 | `bench/speech/words.py` | Normalization and word error rate; the reference choice |
@@ -291,7 +291,7 @@ python3 -I generate.py
 swift build -c release --package-path runner
 ```
 
-Local models are named as Olanzi names them (`local:parakeet-tdt-0.6b-v3`) and must be downloaded on
+Local models are named as Molanzi names them (`local:parakeet-tdt-0.6b-v3`) and must be downloaded on
 the Models page first. Cloud models use the app's provider names (`elevenLabs:scribe_v3`,
 `openAI:gpt-transcribe`, `google:gemini-3.5-transcribe`, `deepgram:…`, `groq:…`, `mistral:…`); keys
 come from `tools/test-keys.py` as in the text bench. Each request uses the app's default dictation

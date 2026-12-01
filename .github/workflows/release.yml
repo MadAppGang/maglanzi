@@ -22,8 +22,8 @@ jobs:
     timeout-minutes: 90
     # Secrets go only to the steps that use them, so the build and tests never see them.
     env:
-      OLANZI_APP_PATH: ${{ github.workspace }}/build/release/Molanzi.app
-      OLANZI_DMG_DIR: ${{ github.workspace }}/build/release
+      MOLANZI_APP_PATH: ${{ github.workspace }}/build/release/Molanzi.app
+      MOLANZI_DMG_DIR: ${{ github.workspace }}/build/release
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 

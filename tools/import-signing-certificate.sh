@@ -5,11 +5,11 @@
 #   tools/import-signing-certificate.sh import   needs MACOS_CERTIFICATE_P12_BASE64, MACOS_CERTIFICATE_PASSWORD
 #   tools/import-signing-certificate.sh delete
 #
-# On GitHub Actions the chosen identity is written to GITHUB_ENV as OLANZI_SIGNING_IDENTITY.
+# On GitHub Actions the chosen identity is written to GITHUB_ENV as MOLANZI_SIGNING_IDENTITY.
 # This edits the user keychain search list, so it is meant for disposable runners.
 set -euo pipefail
 mode="${1:-}"
-keychain="${OLANZI_SIGNING_KEYCHAIN:-${RUNNER_TEMP:-${TMPDIR:-/tmp}}/molanzi-signing.keychain-db}"
+keychain="${MOLANZI_SIGNING_KEYCHAIN:-${RUNNER_TEMP:-${TMPDIR:-/tmp}}/molanzi-signing.keychain-db}"
 
 case "$mode" in
     delete)
@@ -85,7 +85,7 @@ echo "Imported signing identity:"
 security find-identity -v -p codesigning "$keychain" | grep "$identity"
 if [[ -n "${GITHUB_ENV:-}" ]]; then
     {
-        echo "OLANZI_SIGNING_IDENTITY=$identity"
-        echo "OLANZI_SIGNING_KEYCHAIN=$keychain"
+        echo "MOLANZI_SIGNING_IDENTITY=$identity"
+        echo "MOLANZI_SIGNING_KEYCHAIN=$keychain"
     } >>"$GITHUB_ENV"
 fi

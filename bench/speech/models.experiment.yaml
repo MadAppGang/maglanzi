@@ -1,5 +1,5 @@
 # Every speech model scored against the reference, and two controls: `reference` returns the
-# reference itself, `nothing` returns an empty transcript. Local models are named as in Olanzi.
+# reference itself, `nothing` returns an empty transcript. Local models are named as in Molanzi.
 description: "which speech model transcribes my dictations best"
 bench: ./private/madbench.yaml
 guard_changes:

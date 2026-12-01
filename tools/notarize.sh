@@ -5,7 +5,7 @@
 #   1. App Store Connect API key: APP_STORE_CONNECT_API_KEY_PATH (the .p8 file),
 #      APP_STORE_CONNECT_API_KEY_ID, APP_STORE_CONNECT_API_ISSUER_ID
 #   2. Apple ID: APPLE_ID, APPLE_TEAM_ID, APPLE_APP_SPECIFIC_PASSWORD
-#   3. A notarytool keychain profile named by OLANZI_NOTARY_PROFILE (default: molanzi-notary),
+#   3. A notarytool keychain profile named by MOLANZI_NOTARY_PROFILE (default: molanzi-notary),
 #      created once with: xcrun notarytool store-credentials molanzi-notary
 set -euo pipefail
 if [[ $# -ne 1 ]]; then echo "Usage: $0 PATH_TO_APP_OR_DMG" >&2; exit 2; fi
@@ -40,7 +40,7 @@ elif [[ -n "${APPLE_ID:-}" ]]; then
     auth=(--apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_SPECIFIC_PASSWORD")
     auth_label="Apple ID"
 else
-    profile="${OLANZI_NOTARY_PROFILE:-molanzi-notary}"
+    profile="${MOLANZI_NOTARY_PROFILE:-molanzi-notary}"
     auth=(--keychain-profile "$profile")
     auth_label="keychain profile $profile"
 fi

@@ -1,13 +1,13 @@
 #!/bin/bash
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
-# OLANZI_APP_PATH and OLANZI_DMG_DIR let a release be packaged away from the app that is running.
-app="${OLANZI_APP_PATH:-$root/build/Molanzi.app}"
-output_dir="${OLANZI_DMG_DIR:-$root/build}"
+# MOLANZI_APP_PATH and MOLANZI_DMG_DIR let a release be packaged away from the app that is running.
+app="${MOLANZI_APP_PATH:-$root/build/Molanzi.app}"
+output_dir="${MOLANZI_DMG_DIR:-$root/build}"
 if [[ $# -ne 0 ]]; then echo "Usage: $0" >&2; exit 2; fi
 codesign --verify --strict "$app"
 version="$(plutil -extract CFBundleShortVersionString raw -o - "$app/Contents/Info.plist")"
-architecture="$(lipo -archs "$app/Contents/MacOS/Olanzi" | tr ' ' '-')"
+architecture="$(lipo -archs "$app/Contents/MacOS/Molanzi" | tr ' ' '-')"
 if [[ ! "$version" =~ ^[A-Za-z0-9._-]+$ || ! "$architecture" =~ ^[A-Za-z0-9_-]+$ ]]; then
     echo "Invalid app version or architecture for DMG filename." >&2
     exit 1
@@ -65,7 +65,7 @@ xcrun SetFile -a C "$mount_point"
 detach_image
 hdiutil convert "$work/writable.dmg" -format UDZO -o "$work/Molanzi.dmg"
 swift "$root/tools/set-file-icon.swift" "$work/VolumeIcon.icns" "$work/Molanzi.dmg"
-codesign --force --sign "$signing_identity" ${dmg_sign_flags[@]+"${dmg_sign_flags[@]}"} --identifier com.mrcroxx.olanzi.dmg "$work/Molanzi.dmg"
+codesign --force --sign "$signing_identity" ${dmg_sign_flags[@]+"${dmg_sign_flags[@]}"} --identifier com.madappgang.molanzi.dmg "$work/Molanzi.dmg"
 codesign --verify --strict "$work/Molanzi.dmg"
 hdiutil verify "$work/Molanzi.dmg"
 

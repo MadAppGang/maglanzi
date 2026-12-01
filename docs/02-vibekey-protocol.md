@@ -165,7 +165,7 @@ The following are the ones **actually verified** on the Vibe Key:
 | 2–3 | 6–7 | `battery`, little-endian percentage | `0a 00` = 10% |
 | 6 | 10 | `charging`, 0 = not charging, 1 = charging | `01` = charging |
 
-The 23:25:12 sample began `81 01 02 11 f6 0c 0a 00 c8 01 01 00 ...`, with the device online. [CONFIRMED] Studio forwards the `battery` integer directly to its battery icon, clamps the upper bound to 100, and selects levels at 10/25/50/75. The [parser and UI disassembly](evidence/2026-09-21-battery-disassembly.log) establishes the percentage scale; it is not estimated from voltage. Olanzi treats percentages outside 0–100 and charging values other than 0/1 as unknown. See [05 §9.10](05-verification-log.md#910-read-only-battery-status-and-main-window-display).
+The 23:25:12 sample began `81 01 02 11 f6 0c 0a 00 c8 01 01 00 ...`, with the device online. [CONFIRMED] Studio forwards the `battery` integer directly to its battery icon, clamps the upper bound to 100, and selects levels at 10/25/50/75. The [parser and UI disassembly](evidence/2026-09-21-battery-disassembly.log) establishes the percentage scale; it is not estimated from voltage. Molanzi treats percentages outside 0–100 and charging values other than 0/1 as unknown. See [05 §9.10](05-verification-log.md#910-read-only-battery-status-and-main-window-display).
 
 ### Write Commands (⚠️ located but not yet measured)
 
@@ -322,7 +322,7 @@ Sustained Studio dedicated heartbeat → vendor key event → physical index int
 
 **Historical measurement**: after Studio exited and before the replacement sent the dedicated heartbeat, the vendor channel showed no `deviceKeyEvent` during key presses. This does not establish that vendor key events require the official Studio process to be running.
 
-[CONFIRMED] Sending the dedicated heartbeat from Olanzi also moved keys to the vendor channel, and stopping it restored direct Enter output. The early standard-HID reading method applies only to that direct-output state. A replacement client using the heartbeat must also interpret vendor events and forward keys on the host; see [07 §4](07-heartbeat-investigation.md).
+[CONFIRMED] Sending the dedicated heartbeat from Molanzi also moved keys to the vendor channel, and stopping it restored direct Enter output. The early standard-HID reading method applies only to that direct-output state. A replacement client using the heartbeat must also interpret vendor events and forward keys on the host; see [07 §4](07-heartbeat-investigation.md).
 
 ---
 

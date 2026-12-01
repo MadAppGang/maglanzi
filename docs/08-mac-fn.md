@@ -6,7 +6,7 @@
 
 ## 1. What this feature does
 
-The legacy prototype's optional local bridge translates AU05 standard input reports into Fn modifier events in the current macOS session. Assign Mac Fn in Olanzi's modifier category and apply the mapping, then enable the local Fn setting. Two separate things happen: the device stores keycode `0x01`, and the running host service interprets a matching input report as Fn.
+The legacy prototype's optional local bridge translates AU05 standard input reports into Fn modifier events in the current macOS session. Assign Mac Fn in Molanzi's modifier category and apply the mapping, then enable the local Fn setting. Two separate things happen: the device stores keycode `0x01`, and the running host service interprets a matching input report as Fn.
 
 The factory top key already uses `0x01` (ErrorRollOver), which macOS normally ignores. With the bridge enabled, that existing mapping becomes a Fn trigger without requiring a different on-device code. With the bridge disabled, it remains an ignored code. This does not establish a native Fn command in the device firmware.
 
@@ -14,15 +14,15 @@ All controls configured with this code share the same interpretation. The standa
 
 ## 2. Legacy prototype enablement and permissions
 
-1. Start Olanzi manually with `python3 olanzi.py` (or start the background service), connect the receiver, turn on Vibe Key, and wait for automatic connection.
+1. Start Molanzi manually with `python3 molanzi.py` (or start the background service), connect the receiver, turn on Vibe Key, and wait for automatic connection.
 2. Select the intended control, choose Mac Fn in the modifier category, and apply the mapping. The factory top key can retain its original mapping.
 3. Enable the local Mac Fn conversion setting in the interface.
-4. If permissions are missing, click the explicit permission-request button. In System Settings → Privacy & Security, enable both Input Monitoring and Accessibility for the terminal running Olanzi.
-5. If macOS requires a restart for the grant to take effect, stop the service yourself, fully quit and reopen that terminal, then run `python3 olanzi.py` again and reconnect. Wait for the bridge to report active before testing.
+4. If permissions are missing, click the explicit permission-request button. In System Settings → Privacy & Security, enable both Input Monitoring and Accessibility for the terminal running Molanzi.
+5. If macOS requires a restart for the grant to take effect, stop the service yourself, fully quit and reopen that terminal, then run `python3 molanzi.py` again and reconnect. Wait for the bridge to report active before testing.
 
 The feature is disabled by default on first launch. Enabling it does not silently request system permission. Background retries check permission state without prompting; only the permission-request button initiates an authorization request. Missing permission or an unavailable input interface is reported explicitly, and retrying the bridge does not replace or disable the vendor-channel remapping and heartbeat connection.
 
-The service and device connection must remain active. Closing the browser stops neither the foreground nor the background service. After manually starting the background service with `python3 olanzi.py daemon start`, you can also close the terminal; use `python3 olanzi.py daemon status` to check the process and `python3 olanzi.py daemon stop` to stop it. Background mode installs no boot-time startup; see [06 · Workspace](06-local-workspace.md) for operations and logs. Disconnecting, disabling the bridge, or stopping the service ends conversion and attempts to release any synthetic Fn hold. Demo mode does not open a real input interface or inject Fn events.
+The service and device connection must remain active. Closing the browser stops neither the foreground nor the background service. After manually starting the background service with `python3 molanzi.py daemon start`, you can also close the terminal; use `python3 molanzi.py daemon status` to check the process and `python3 molanzi.py daemon stop` to stop it. Background mode installs no boot-time startup; see [06 · Workspace](06-local-workspace.md) for operations and logs. Disconnecting, disabling the bridge, or stopping the service ends conversion and attempts to release any synthetic Fn hold. Demo mode does not open a real input interface or inject Fn events.
 
 ## 3. Device reports and event lifecycle
 
@@ -48,7 +48,7 @@ The historical prototype creates keyboard events, sets their type and flags, and
 The local switch is stored at:
 
 ```text
-~/Library/Application Support/Olanzi/settings.json
+~/Library/Application Support/Molanzi/settings.json
 ```
 
 This is a Mac-local service setting, separate from both on-device key mappings and browser-local profiles. Restarting the service reloads the saved switch; changing browser or port does not create a separate service preference. A settings-file read error leaves the bridge disabled and exposes the error.

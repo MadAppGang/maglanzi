@@ -1,4 +1,4 @@
-# Olanzi
+# Molanzi
 
 **Open Ulanzi VibeKey AU-05 Driver —— Make VibeKey your own.**
 
@@ -8,7 +8,7 @@ four layers of shortcuts for your workflow.
 
 > 📚 [Features](#features) · [Get started](#get-started) · [Development](#development) · [Documentation](#documentation)
 
-![Olanzi keymap with the Vibe Key, gesture assignments, and key picker](docs/images/keymap-en.png)
+![Molanzi keymap with the Vibe Key, gesture assignments, and key picker](docs/images/keymap-en.png)
 
 *Screenshots show the actual native app in isolated demo mode with example
 configurations. They do not represent a connected device or hardware verification.*
@@ -48,7 +48,7 @@ or discard your changes before saving.
 ### Jump to an app with one press
 
 Assign an app to a key or gesture to bring it to the foreground. If it is not
-running, Olanzi launches it first. Keep your editor, browser, terminal, or
+running, Molanzi launches it first. Keep your editor, browser, terminal, or
 chat app one press away.
 
 Add a local app in **APP**, then assign its **A0**, **A1**, or later keycap.
@@ -86,7 +86,7 @@ Scripts and Shortcuts from an imported profile stay disabled until you approve t
 
 ### Dictate with your own AI providers
 
-Press a key, speak, and press it again, or hold it with a long press. Olanzi records the microphone, transcribes the
+Press a key, speak, and press it again, or hold it with a long press. Molanzi records the microphone, transcribes the
 audio, optionally edits the text with a language model and your instructions,
 then pastes it or keeps it on the clipboard. No other app is needed.
 
@@ -135,11 +135,11 @@ The native app runs on its own, without Python, a browser, or a local server.
 
 ### Install the macOS app
 
-1. Open a successful main-branch run of [Verify](https://github.com/MrCroxx/olanzi/actions/workflows/verify.yml?query=branch%3Amain).
-2. Download **Olanzi-macOS-CI**, extract it, and open the DMG. Check that the
+1. Open a successful main-branch run of [Verify](https://github.com/MadAppGang/maglanzi/actions/workflows/verify.yml?query=branch%3Amain).
+2. Download **Molanzi-macOS-CI**, extract it, and open the DMG. Check that the
    architecture in the DMG filename matches your Mac.
-3. Drag **Olanzi.app** into Applications and open it.
-4. Enable **Input Monitoring** and **Accessibility** for Olanzi when prompted.
+3. Drag **Molanzi.app** into Applications and open it.
+4. Enable **Input Monitoring** and **Accessibility** for Molanzi when prompted.
 5. Quit Ulanzi Studio or other tools using the device, plug in the receiver,
    and turn on Vibe Key. Choose your actions and click **Save to This Mac**.
 
@@ -150,14 +150,14 @@ for installation, permissions, and signing.
 
 ### Your settings stay on your Mac
 
-Normal edits save to `~/Library/Application Support/Olanzi/host-keymap.json`.
+Normal edits save to `~/Library/Application Support/Molanzi/host-keymap.json`.
 They do not rewrite the device's own key table. Use **Settings → Key Profiles** to save,
 export, and import setups; after loading one, save it to activate it.
-Olanzi needs to remain running for host actions to work. Enable **Settings → Launch at Login** to start Olanzi in the menu bar when you log in to your Mac.
+Molanzi needs to remain running for host actions to work. Enable **Settings → Launch at Login** to start Molanzi in the menu bar when you log in to your Mac.
 
 ### Device support
 
-Olanzi currently supports **AU05 key and knob actions and lighting controls**. Firmware updates, multimedia output, and other Ulanzi devices are not yet
+Molanzi currently supports **AU05 key and knob actions and lighting controls**. Firmware updates, multimedia output, and other Ulanzi devices are not yet
 supported in the app. Some advanced gesture and layer combinations still
 need physical-device verification; see the [input runtime guide](docs/10-input-runtime.md)
 for behavior and validation limits.
@@ -170,11 +170,11 @@ Requires a **Swift 6 toolchain** on macOS. From a checkout:
 make dev
 ```
 
-This builds and opens `build/Olanzi.app`. Quit any running copy first to use
+This builds and opens `build/Molanzi.app`. Quit any running copy first to use
 the new build. To explore the interface without accessing hardware:
 
 ```bash
-swift run --package-path native Olanzi --demo
+swift run --package-path native Molanzi --demo
 ```
 
 Build an installer and run the checks:
@@ -185,7 +185,7 @@ make test
 make check-docs
 ```
 
-The installer is written to `build/Olanzi-<version>-<arch>.dmg`. The build
+The installer is written to `build/Molanzi-<version>-<arch>.dmg`. The build
 uses a local signing identity when available; packaging does not install the
 app. See [AGENTS.md](AGENTS.md) for contribution conventions.
 
@@ -199,4 +199,4 @@ app. See [AGENTS.md](AGENTS.md) for contribution conventions.
 - [Heartbeat investigation](docs/07-heartbeat-investigation.md) and [Mac Fn](docs/08-mac-fn.md) — device behavior and host forwarding.
 - [Legacy workspace](docs/06-local-workspace.md) — the earlier Python/browser prototype.
 
-Olanzi is an independent project and is not affiliated with Ulanzi.
+Molanzi is an independent project and is not affiliated with Ulanzi.
