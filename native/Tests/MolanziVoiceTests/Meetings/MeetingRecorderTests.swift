@@ -42,13 +42,20 @@ final class MeetingRecorderTests: XCTestCase {
         try? FileManager.default.removeItem(at: folder)
     }
 
+    /// Keeps the WAV files, which the tests read back.
+    private func makeStore() -> MeetingStore {
+        let store = MeetingStore(url: folder.appendingPathComponent("meetings.json"))
+        store.compactsAudio = false
+        return store
+    }
+
     private func recorder(_ store: MeetingStore) -> MeetingRecorder {
         MeetingRecorder(store: store, detector: nil, microphone: { [microphone] in microphone! }, systemAudio: { [system] in system! },
                         presence: { _ in MeetingPresence(usesMicrophone: nil, isRunning: true) }, checksPermission: false)
     }
 
     func testRecordsBothChannelsSeparatelyInSpokenOrder() async throws {
-        let store = MeetingStore(url: folder.appendingPathComponent("meetings.json"))
+        let store = makeStore()
         let recorder = recorder(store)
         try await recorder.start(transcriber: SlowMeTranscriber(), speechModel: "model", app: MeetingApp(id: "us.zoom.xos", name: "zoom.us"),
                                  event: nil, title: nil)
@@ -80,7 +87,7 @@ final class MeetingRecorderTests: XCTestCase {
     }
 
     func testWithoutTheMacsSoundOnlyTheMicrophoneIsRecorded() async throws {
-        let store = MeetingStore(url: folder.appendingPathComponent("meetings.json"))
+        let store = makeStore()
         system.failure = MeetingError.systemAudioDenied
         let recorder = recorder(store)
         try await recorder.start(transcriber: SlowMeTranscriber(), speechModel: "model", app: nil, event: nil, title: "Standup")
@@ -96,7 +103,7 @@ final class MeetingRecorderTests: XCTestCase {
     }
 
     func testAMicrophoneFailureStopsTheStart() async throws {
-        let store = MeetingStore(url: folder.appendingPathComponent("meetings.json"))
+        let store = makeStore()
         microphone.failure = MeetingError.microphoneFailed
         let recorder = recorder(store)
         do {
@@ -111,7 +118,7 @@ final class MeetingRecorderTests: XCTestCase {
     }
 
     func testOneMeetingAtATime() async throws {
-        let store = MeetingStore(url: folder.appendingPathComponent("meetings.json"))
+        let store = makeStore()
         let recorder = recorder(store)
         try await recorder.start(transcriber: SlowMeTranscriber(), speechModel: "model", app: nil, event: nil, title: nil)
         do {
@@ -124,7 +131,7 @@ final class MeetingRecorderTests: XCTestCase {
     }
 
     func testFailedPiecesAreCountedAndReported() async throws {
-        let store = MeetingStore(url: folder.appendingPathComponent("meetings.json"))
+        let store = makeStore()
         let recorder = recorder(store)
         try await recorder.start(transcriber: LoudnessTranscriber(failsAbove: 0.5), speechModel: "model", app: nil, event: nil, title: nil)
         microphone.play(meetingTone(5, amplitude: 0.9))

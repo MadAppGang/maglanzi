@@ -271,6 +271,20 @@ struct UnifiedVoiceBackend: VoiceBackend {
         return try await Self.collect(result, onPartial)
     }
 
+    /// One answer of the preset's cloud text model to a prompt of the caller's own.
+    func complete(system: String, user: String, preset: DictationPreset) async throws -> String {
+        let settings = CallSettings(reasoning: preset.effort.flatMap { LanguageModelV4ReasoningEffort(rawValue: $0.rawValue) }, maxRetries: 1)
+        do {
+            let result = try streamText(model: try textModel(preset), instructions: .init(stringLiteral: system),
+                                        prompt: user, onError: { _ in nil }, settings: settings)
+            return try await Self.collect(result) { _ in }.text
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch let error as VoiceError {
+            throw error
+        } catch { throw VoiceError.provider(ProviderMessage.describe(error)) }
+    }
+
     private static func collect(_ result: DefaultStreamTextResult<String, String>,
                                 _ onPartial: @Sendable (String) -> Void) async throws -> RewriteResult {
         var output = ""

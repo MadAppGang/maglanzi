@@ -35,6 +35,7 @@ final class MeetingChannel: @unchecked Sendable {
     private var heard = false
     private var closed = false
     private var writeError: Error?
+    private var written = 0
 
     init(speaker: MeetingSpeaker, folder: URL, meeting: UUID, start: Date, queue: AsyncStream<MeetingChunk>.Continuation) throws {
         self.speaker = speaker
@@ -48,7 +49,10 @@ final class MeetingChannel: @unchecked Sendable {
     func accept(_ pcm: Data) {
         lock.lock(); defer { lock.unlock() }
         guard !closed else { return }
-        do { try writer.append(pcm) } catch { writeError = writeError ?? error }
+        do {
+            try writer.append(pcm)
+            written += pcm.count
+        } catch { writeError = writeError ?? error }
         level = MeetingAudioFormat.rms(pcm)
         if level >= chunker.threshold { heard = true }
         for chunk in chunker.append(pcm, at: Date().timeIntervalSince(start)) { queue.yield(chunk) }
@@ -72,7 +76,7 @@ final class MeetingChannel: @unchecked Sendable {
             try? FileManager.default.removeItem(at: writer.url)
             return nil
         }
-        return MeetingAudioTrack(speaker: speaker, fileName: fileName, offset: origin)
+        return MeetingAudioTrack(speaker: speaker, fileName: fileName, offset: origin, duration: Double(written) / MeetingAudioFormat.bytesPerSecond)
     }
 }
 
@@ -122,7 +126,7 @@ public final class MeetingRecorder: ObservableObject {
 
     /// Starts recording. Throws when the microphone cannot record; a missing system channel only sets a warning.
     public func start(preset: DictationPreset, app: MeetingApp? = nil, event: CalendarEvent? = nil, title: String? = nil) async throws {
-        try await start(transcriber: PresetTranscriber(preset: preset), speechModel: preset.speechModel, app: app, event: event, title: title)
+        try await start(transcriber: PresetTranscriber(preset: preset), speechModel: MeetingSpeech.modelName(preset), app: app, event: event, title: title)
     }
 
     func start(transcriber: MeetingTranscribing, speechModel: String, app: MeetingApp?, event: CalendarEvent?, title: String?) async throws {
@@ -238,15 +242,28 @@ public final class MeetingRecorder: ObservableObject {
         guard var final = meeting else { return nil }
         final.end = stoppedAt
         final.audio = tracks
-        let warnings = [progress.warning, progress.failures > 0 ? MeetingError.transcriptionFailed(progress.lastFailure ?? "").localizedDescription : nil]
+        let length = stoppedAt.timeIntervalSince(final.start)
+        let warnings = [progress.warning, progress.failures > 0 ? MeetingError.transcriptionFailed(progress.lastFailure ?? "").localizedDescription : nil,
+                        Self.lengthWarning(tracks, meetingLength: length)]
         final.warning = warnings.compactMap { $0 }.joined(separator: " ").nilIfEmpty
         store.save(final)
+        store.compactAudio()
         meeting = nil
         isFinishing = false
         policy = nil
         detector?.setOwnRecording(false)
         onFinish?(final, end)
         return final
+    }
+
+    /// A channel noticeably longer than the meeting was recorded at the wrong speed. Meetings of a few seconds are
+    /// left alone, since buffering alone can make up a large part of them.
+    static func lengthWarning(_ tracks: [MeetingAudioTrack], meetingLength: TimeInterval) -> String? {
+        guard meetingLength >= 10 else { return nil }
+        let long = tracks.filter { $0.duration > meetingLength * 1.15 }
+        guard !long.isEmpty else { return nil }
+        let names = long.map { $0.speaker == .me ? "your microphone" : "the other participants" }.joined(separator: " and ")
+        return "The recording of " + names + " is longer than the meeting, so it may play at the wrong speed and its transcript may be wrong."
     }
 
     /// Asks for the microphone the first time; throws when the user refused.

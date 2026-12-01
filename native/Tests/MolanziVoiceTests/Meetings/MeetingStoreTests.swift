@@ -109,9 +109,10 @@ final class MeetingStoreTests: XCTestCase {
 
         try await store.transcribeAgain(saved.id, speechModel: "other", transcriber: LoudnessTranscriber())
         let result = try XCTUnwrap(store.meeting(saved.id))
-        XCTAssertEqual(result.segments.map(\.text), ["peak 0.3", "peak 0.6", "peak 0.5"])
-        XCTAssertEqual(result.segments.map(\.start), [0, 2, 7])
-        XCTAssertEqual(result.segments.map(\.speaker), [.me, .them, .them])
+        // Each channel is shorter than the longest piece, so it is transcribed whole.
+        XCTAssertEqual(result.segments.map(\.text), ["peak 0.3", "peak 0.6"])
+        XCTAssertEqual(result.segments.map(\.start), [0, 2])
+        XCTAssertEqual(result.segments.map(\.speaker), [.me, .them])
         XCTAssertEqual(result.speechModel, "other")
         XCTAssertNil(result.warning)
     }

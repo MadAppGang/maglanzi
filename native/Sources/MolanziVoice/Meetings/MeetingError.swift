@@ -5,6 +5,8 @@ public enum MeetingError: LocalizedError, Equatable {
     case systemAudioUnavailable, systemAudioDenied, systemAudioFailed(Int32)
     case alreadyRecording, calendarDenied, recordingMissing
     case transcriptionFailed(String)
+    case streamingModel(String), speakersUnsupported, busy
+    case noTextModel, nothingToSummarize, summaryUnreadable, compactionFailed
 
     public var errorDescription: String? {
         switch self {
@@ -18,6 +20,15 @@ public enum MeetingError: LocalizedError, Equatable {
         case .calendarDenied: return "Molanzi has no access to your calendars. Allow it in System Settings > Privacy & Security > Calendars."
         case .recordingMissing: return "The recording of this meeting was not kept, so it cannot be transcribed again."
         case .transcriptionFailed(let reason): return "Some parts of the meeting could not be transcribed. " + reason
+        case .streamingModel(let model):
+            return "The speech model " + model + " only transcribes live speech. Choose a model that transcribes recordings."
+        case .speakersUnsupported:
+            return "This speech model cannot tell speakers apart. Choose an ElevenLabs or Deepgram model."
+        case .compactionFailed: return "The recording could not be converted to compact audio."
+        case .busy: return "Molanzi is already working on this meeting."
+        case .noTextModel: return "This dictation has no text model. Choose one to write summaries."
+        case .nothingToSummarize: return "This meeting has no transcript to summarize."
+        case .summaryUnreadable: return "The text model did not return a summary Molanzi could read. Try again or choose another model."
         }
     }
 }

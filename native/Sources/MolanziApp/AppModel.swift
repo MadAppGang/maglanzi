@@ -195,6 +195,7 @@ final class AppModel: ObservableObject {
         self.permissionPollInterval = permissionPollInterval
         self.readPermissions = readPermissions
         onAir = !demo && defaults.bool(forKey: "localModelsOnAir")
+        loadCloudSpeechModels()
         guard !demo else { return }
         // The new format is stored separately. Migration keeps the original list so older versions can still read their config.
         let stored = defaults.data(forKey: "nativeHostProfiles") ?? defaults.data(forKey: "nativeProfiles")
@@ -879,18 +880,49 @@ final class AppModel: ObservableObject {
         }
     }
     /// Speech models for meetings: the dictation actions' models and the local ones, never with cleanup.
-    var meetingChoices: [(name: String, preset: DictationPreset)] {
-        let keymap = device.hostKeymap
-        var choices: [(name: String, preset: DictationPreset)] = (keymap?.actionLibrary ?? []).compactMap { entry in
+    /// Every way to transcribe a meeting: the user's own presets, models on this Mac, and each cloud provider with a saved key.
+    var meetingChoiceGroups: [(title: String, choices: [(name: String, preset: DictationPreset)])] {
+        var presets: [(name: String, preset: DictationPreset)] = (device.hostKeymap?.actionLibrary ?? []).compactMap { entry in
             guard case .dictation(var preset) = entry.action else { return nil }
             preset.textProvider = nil
             return (entry.name + " · " + preset.speechModel, preset)
         }
-        choices += localTranscriptionChoices.filter { local in !choices.contains { $0.preset == local.preset } }
-        if !choices.contains(where: { $0.preset == MeetingCenter.defaultPreset }) {
-            choices.insert((LocalModels.find(MeetingCenter.defaultPreset.speechModel)?.name ?? "Local", MeetingCenter.defaultPreset), at: 0)
+        var local = localTranscriptionChoices
+        if !local.contains(where: { $0.preset == MeetingCenter.defaultPreset }) {
+            local.insert((LocalModels.find(MeetingCenter.defaultPreset.speechModel)?.name ?? "Local", MeetingCenter.defaultPreset), at: 0)
         }
-        return choices
+        presets.removeAll { preset in local.contains { $0.preset == preset.preset } }
+        var groups: [(title: String, choices: [(name: String, preset: DictationPreset)])] = []
+        if !presets.isEmpty { groups.append(("Your presets", presets)) }
+        groups.append(("On this Mac", local))
+        for provider in Self.meetingProviders where !(cloudSpeechModels[provider] ?? []).isEmpty {
+            let choices = cloudSpeechModels[provider]!.map { id in
+                (id, DictationPreset(speechProvider: provider, speechModel: id, textProvider: nil))
+            }
+            groups.append((DictationEditor.providerName(provider), choices))
+        }
+        return groups
+    }
+    var meetingChoices: [(name: String, preset: DictationPreset)] {
+        meetingChoiceGroups.flatMap { group in
+            group.choices.map { choice in
+                group.title == "Your presets" || group.title == "On this Mac" ? choice : (group.title + " · " + choice.name, choice.preset)
+            }
+        }
+    }
+    static let meetingProviders: [VoiceProvider] = [.openAI, .elevenLabs, .google, .deepgram, .groq, .mistral]
+    /// Batch speech models of each provider with a saved key; live models need a microphone stream, so meetings skip them.
+    @Published private(set) var cloudSpeechModels: [VoiceProvider: [String]] = [:]
+    func loadCloudSpeechModels() {
+        guard !demo else { return }
+        let voice = voice
+        for provider in Self.meetingProviders where voice.hasKey(provider, "") {
+            Task {
+                let all = (try? await voice.models(provider, .speech, "")) ?? [VoiceModelCatalog.suggestedSpeechModel(provider)]
+                let batch = all.filter { !VoiceModelCatalog.isLive($0) && (provider != .google || VoiceModelCatalog.isDedicated($0)) }
+                cloudSpeechModels[provider] = batch.isEmpty ? [VoiceModelCatalog.suggestedSpeechModel(provider)] : batch
+            }
+        }
     }
     var localTranscriptionChoices: [(name: String, preset: DictationPreset)] {
         var result = LocalModels.speech.filter { localModels.state($0.id) == .ready }.map { ($0.name, $0.id) }

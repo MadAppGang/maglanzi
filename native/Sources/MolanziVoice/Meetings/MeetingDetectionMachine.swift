@@ -25,6 +25,8 @@ public struct MeetingDetectionMachine: Equatable, Sendable {
         /// The user never wants an offer for this app.
         case ignore(MeetingApp)
         case unignore(String)
+        /// Only these apps, by id, get an offer; nil offers for every app.
+        case listen(Set<String>?)
         case tick
     }
 
@@ -39,6 +41,8 @@ public struct MeetingDetectionMachine: Equatable, Sendable {
 
     public let timing: Timing
     public private(set) var ignored: Set<String>
+    /// The apps that may get an offer, by id; nil means every app.
+    public private(set) var listened: Set<String>?
     /// The offer on screen; it disappears when the app releases the microphone before the user answers.
     public private(set) var offered: MeetingApp?
     private var active: [Active] = []
@@ -47,9 +51,10 @@ public struct MeetingDetectionMachine: Equatable, Sendable {
     private var lastHeard: Date?
     private var quietUntil: Date?
 
-    public init(timing: Timing = Timing(), ignored: Set<String> = []) {
+    public init(timing: Timing = Timing(), ignored: Set<String> = [], listened: Set<String>? = nil) {
         self.timing = timing
         self.ignored = ignored
+        self.listened = listened
     }
 
     public var activeApps: [MeetingApp] { active.map(\.app) }
@@ -80,6 +85,9 @@ public struct MeetingDetectionMachine: Equatable, Sendable {
             if offered?.id == app.id { offered = nil }
         case .unignore(let id):
             ignored.remove(id)
+        case .listen(let ids):
+            listened = ids
+            if let offered, ids.map({ !$0.contains(offered.id) }) ?? false { self.offered = nil }
         case .tick:
             return tick(now)
         }
@@ -91,6 +99,7 @@ public struct MeetingDetectionMachine: Equatable, Sendable {
         if active.isEmpty, let lastHeard, now.timeIntervalSince(lastHeard) >= timing.callGap { offeredThisCall = false }
         guard !ownRecording, offered == nil, !offeredThisCall, quietUntil.map({ now >= $0 }) ?? true,
               let candidate = active.first(where: { now.timeIntervalSince($0.since) >= timing.activation
+                  && (listened?.contains($0.app.id) ?? true)
                   && (!ignored.contains($0.app.id) || !$0.app.canBeIgnored) }) else { return [] }
         offered = candidate.app
         offeredThisCall = true

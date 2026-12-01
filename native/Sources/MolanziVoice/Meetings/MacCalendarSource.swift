@@ -71,7 +71,12 @@ public final class MeetingCalendars: ObservableObject {
         didSet { defaults.set(chosen.map { Array($0).sorted() }, forKey: Self.chosenKey) }
     }
     @Published public private(set) var error: String?
+    /// Whether meetings are matched with calendar events at all.
+    @Published public var enabled: Bool {
+        didSet { defaults.set(enabled, forKey: Self.enabledKey) }
+    }
     private static let chosenKey = "meetingCalendars"
+    private static let enabledKey = "meetingCalendarsEnabled"
     private let source: CalendarSource
     private let defaults: UserDefaults
 
@@ -80,6 +85,7 @@ public final class MeetingCalendars: ObservableObject {
         self.defaults = defaults
         access = source.access
         chosen = (defaults.array(forKey: Self.chosenKey) as? [String]).map(Set.init)
+        enabled = defaults.object(forKey: Self.enabledKey) as? Bool ?? true
         source.onChange = { [weak self] in Task { await self?.refresh() } }
     }
 
@@ -102,7 +108,7 @@ public final class MeetingCalendars: ObservableObject {
 
     /// The event a meeting starting now belongs to, if any.
     public func event(at now: Date = Date()) async -> CalendarEvent? {
-        guard source.access == .granted,
+        guard enabled, source.access == .granted,
               let events = try? await source.events(from: now, to: now + MeetingMatcher.lead, calendars: chosen) else { return nil }
         return MeetingMatcher.event(at: now, in: events)
     }

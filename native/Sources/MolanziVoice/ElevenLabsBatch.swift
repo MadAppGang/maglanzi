@@ -4,7 +4,8 @@ import MolanziCore
 /// Recognition of a finished recording, with the options the SDK does not send.
 enum ElevenLabsBatch {
     static func request(_ audio: Data, preset: DictationPreset, key: String, endpoint: String? = nil,
-                        boundary: String = "molanzi-" + UUID().uuidString) throws -> URLRequest {
+                        boundary: String = "molanzi-" + UUID().uuidString, extraFields: [(String, String)] = [],
+                        fileName: String = "audio.wav", contentType: String = "audio/wav") throws -> URLRequest {
         guard let url = URL(string: (endpoint ?? "https://api.elevenlabs.io") + "/v1/speech-to-text") else { throw VoiceError.unsupportedProvider }
         var fields = [("model_id", preset.speechModel), ("tag_audio_events", String(!preset.smartFormatting))]
         // The first model generation has neither option.
@@ -12,12 +13,13 @@ enum ElevenLabsBatch {
             fields.append(("no_verbatim", String(preset.smartFormatting)))
             fields += ElevenLabsTerms.usable(preset.dictionary).map { ("keyterms", $0) }
         }
+        fields += extraFields
         var body = Data()
         for (name, value) in fields {
             let clean = value.components(separatedBy: .newlines).joined(separator: " ")
             body.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(name)\"\r\n\r\n\(clean)\r\n".utf8))
         }
-        body.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"audio.wav\"\r\nContent-Type: audio/wav\r\n\r\n".utf8))
+        body.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"\(fileName)\"\r\nContent-Type: \(contentType)\r\n\r\n".utf8))
         body.append(audio)
         body.append(Data("\r\n--\(boundary)--\r\n".utf8))
         var request = URLRequest(url: url, timeoutInterval: 110)
