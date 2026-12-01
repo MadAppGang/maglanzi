@@ -3,7 +3,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 import OlanziCore
 
-/// 动作库的内嵌编辑器；确认只更新库草稿，分配与本机生效另行完成。
+/// Inline editor for the action library. Confirming only updates the library draft; assigning and applying happen separately.
 struct ActionEditor: View {
     @ObservedObject var model: AppModel
     let item: NamedHostAction?
@@ -56,8 +56,8 @@ struct ActionEditor: View {
             HStack(spacing: 10) {
                 Button { onClose() } label: { Image(systemName: "arrow.left") }
                     .buttonStyle(OlanziButtonStyle(.subtle)).disabled(busyRecording)
-                    .accessibilityLabel(model.l("返回动作库"))
-                Text(model.l(kind == .macro ? (item == nil ? "新建宏" : "编辑宏") : (item == nil ? "添加 APP" : "编辑 APP")))
+                    .accessibilityLabel(model.l("Back to Library"))
+                Text(model.l(kind == .macro ? (item == nil ? "New Macro" : "Edit Macro") : (item == nil ? "Add App" : "Edit App")))
                     .font(.headline)
                 Spacer()
                 if let item {
@@ -65,25 +65,25 @@ struct ActionEditor: View {
                         if model.removeLibraryAction(item.id) { onClose() }
                     } label: { Image(systemName: "trash") }
                         .disabled(!model.canRemoveLibraryAction(item.id) || busyRecording)
-                        .accessibilityLabel(model.l("删除库动作"))
-                        .help(model.l("已分配的动作需先解除所有绑定，再删除。"))
+                        .accessibilityLabel(model.l("Delete Library Action"))
+                        .help(model.l("Remove all assignments before deleting an action."))
                 }
             }
-            TextField(model.l("动作名称"), text: $name)
+            TextField(model.l("Action Name"), text: $name)
                 .textFieldStyle(OlanziTextFieldStyle()).disabled(busyRecording)
             if kind == .application {
                 applicationRow(application) { application = $0; if name.isEmpty { name = $0.name } }
-                    .help(model.l("启动或切换到所选 APP，等待它成为前台应用。"))
+                    .help(model.l("Launch or switch to the selected app and wait for it to become active."))
                 Spacer(minLength: 100)
             } else {
                 HStack(spacing: 6) {
-                    Button(model.l("可视化")) { switchEditor(toCode: false) }
+                    Button(model.l("Visual")) { switchEditor(toCode: false) }
                         .buttonStyle(OlanziButtonStyle(codeMode ? .subtle : .secondary))
                     Button("Code") { switchEditor(toCode: true) }
                         .buttonStyle(OlanziButtonStyle(codeMode ? .secondary : .subtle))
                     Spacer()
                     Button { showsCodeHelp.toggle() } label: { Image(systemName: "questionmark.circle") }
-                        .buttonStyle(OlanziButtonStyle(.subtle)).accessibilityLabel(model.l("语法说明"))
+                        .buttonStyle(OlanziButtonStyle(.subtle)).accessibilityLabel(model.l("Syntax Help"))
                         .popover(isPresented: $showsCodeHelp) { codeHelp }
                 }.disabled(busyRecording || recordingSessionShown)
                 if recordingSessionShown { recordingPanel }
@@ -94,11 +94,11 @@ struct ActionEditor: View {
             Divider()
             HStack {
                 Spacer(minLength: 8)
-                Button(model.l("取消")) { recorder.reset(); macroRecorder.reset(); onClose() }
+                Button(model.l("Cancel")) { recorder.reset(); macroRecorder.reset(); onClose() }
                     .disabled(busyRecording)
-                Button(model.l("保存动作")) { save() }
+                Button(model.l("Save Action")) { save() }
                     .buttonStyle(OlanziButtonStyle(.primary))
-                    .help(model.l("保存到动作库后，点击键帽分配；保存到本机后生效。"))
+                    .help(model.l("Save to the library, then click its keycap to assign. Save locally to activate."))
                     .disabled(busyRecording || recordingSessionShown || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
                               (kind == .application ? application == nil : codeMode ? codeSource.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty : steps.isEmpty))
             }
@@ -123,12 +123,12 @@ struct ActionEditor: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Circle().fill(macroRecorder.isRecording ? Color.red : Palette.accent).frame(width: 8, height: 8)
-                Text(model.l(macroRecorder.isRecording ? "正在录制宏…" : "录制已停止")).font(.headline)
+                Text(model.l(macroRecorder.isRecording ? "Recording Macro…" : "Recording Stopped")).font(.headline)
                 Spacer()
-                Text(model.lf("%d / 32 步", macroRecorder.steps.count)).monospacedDigit().foregroundStyle(.secondary)
+                Text(model.lf("%d / 32 steps", macroRecorder.steps.count)).monospacedDigit().foregroundStyle(.secondary)
             }
             if macroRecorder.isRecording {
-                Text(model.l("依次按下按键或组合键，完成后点击停止。"))
+                Text(model.l("Press keys or shortcuts in sequence, then click Stop."))
                     .font(.caption).foregroundStyle(.secondary)
             }
             ScrollView {
@@ -137,7 +137,7 @@ struct ActionEditor: View {
                         HStack {
                             Text(String(index + 1)).foregroundStyle(.secondary).frame(width: 24)
                             if case .keyboard(let keys) = step { Text(model.actionLabel(entries: keys)) }
-                            else if case .delay(let seconds) = step { Text(model.lf("等待 %.2f 秒", seconds)) }
+                            else if case .delay(let seconds) = step { Text(model.lf("Wait %.2f seconds", seconds)) }
                             Spacer()
                         }.font(.system(size: 14, design: .monospaced))
                     }
@@ -146,12 +146,12 @@ struct ActionEditor: View {
             if let error = macroRecorder.error { Text(model.displayError(error)).font(.caption).foregroundStyle(.orange) }
             HStack {
                 if macroRecorder.isRecording {
-                    Button(model.l("停止录制")) { macroRecorder.stop() }.buttonStyle(OlanziButtonStyle(.primary))
+                    Button(model.l("Stop Recording")) { macroRecorder.stop() }.buttonStyle(OlanziButtonStyle(.primary))
                 } else {
-                    Button(model.l("丢弃录制")) { macroRecorder.reset(); recordingSessionShown = false }
+                    Button(model.l("Discard Recording")) { macroRecorder.reset(); recordingSessionShown = false }
                     Spacer()
-                    Button(model.l("追加录制步骤")) {
-                        guard steps.count + macroRecorder.steps.count <= 32 else { error = "宏必须包含 1–32 个步骤。"; return }
+                    Button(model.l("Append Recording")) {
+                        guard steps.count + macroRecorder.steps.count <= 32 else { error = "A macro must contain 1–32 steps."; return }
                         steps += macroRecorder.steps.map { StepDraft(action: $0) }
                         macroRecorder.reset(); recordingSessionShown = false; error = nil
                     }.buttonStyle(OlanziButtonStyle(.primary)).disabled(macroRecorder.steps.isEmpty)
@@ -165,19 +165,19 @@ struct ActionEditor: View {
             TextEditor(text: $codeSource)
                 .font(.system(size: 13, design: .monospaced))
                 .autocorrectionDisabled()
-                .accessibilityLabel(model.l("宏代码"))
+                .accessibilityLabel(model.l("Macro Code"))
                 .padding(8).frame(height: 210).background(Palette.background, in: RoundedRectangle(cornerRadius: 8))
             if let validationMessage { Text(validationMessage).font(.caption).foregroundStyle(.green) }
             HStack {
-                Button(model.l("校验代码")) {
+                Button(model.l("Validate Code")) {
                     do {
                         let parsed = try QMKMacroCodec.decode(codeSource)
                         try HostAction.macro(parsed).validate()
                         error = nil
-                        validationMessage = model.lf("代码有效：%d 步。", parsed.count)
+                        validationMessage = model.lf("Valid code: %d steps.", parsed.count)
                     } catch { self.error = error.localizedDescription }
                 }
-                Button(model.l("填入 Codex 聚焦宏")) { fillCodex() }
+                Button(model.l("Fill Codex Focus Macro")) { fillCodex() }
                 Spacer()
             }
         }
@@ -185,13 +185,13 @@ struct ActionEditor: View {
 
     private var codeHelp: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(model.l("QMK 宏代码")).font(.headline)
-            Text(model.l("QMK 宏语法子集；应用切换使用 OLANZI_APP 扩展。"))
+            Text(model.l("QMK Macro Code")).font(.headline)
+            Text(model.l("QMK macro syntax subset; app switching uses the OLANZI_APP extension."))
             Text("OLANZI_APP(\"com.openai.codex\");\nwait_ms(800);\ntap_code16(LCTL(LALT(LGUI(KC_I))));")
                 .font(.system(.body, design: .monospaced)).textSelection(.enabled)
-            Text(model.l("使用 QMK 键码和毫秒等待。只解析受支持的宏语句，不执行任意 C 代码。"))
-            Text(model.l("切回可视化或使用此功能时会校验代码；错误不会覆盖已有步骤。"))
-            Link(model.l("QMK 官方宏文档"), destination: URL(string: "https://docs.qmk.fm/feature_macros")!)
+            Text(model.l("Use QMK keycodes and millisecond delays. Only supported macro statements are parsed; arbitrary C code is not executed."))
+            Text(model.l("Code is validated when switching to Visual or using the action. Errors do not overwrite existing steps."))
+            Link(model.l("Official QMK Macro Documentation"), destination: URL(string: "https://docs.qmk.fm/feature_macros")!)
         }.padding(20).frame(width: 420)
     }
 
@@ -216,14 +216,14 @@ struct ActionEditor: View {
                     error = nil
                     macroRecorder.start(window: NSApp.keyWindow, recordDelays: recordDelays)
                     recordingSessionShown = true
-                } label: { Label(model.l("录制宏"), systemImage: "record.circle") }
+                } label: { Label(model.l("Record Macro"), systemImage: "record.circle") }
                     .disabled(recorder.isRecording)
-                Toggle(model.l("记录间隔"), isOn: $recordDelays).toggleStyle(.checkbox).font(.caption)
+                Toggle(model.l("Record Delays"), isOn: $recordDelays).toggleStyle(.checkbox).font(.caption)
                     .disabled(recorder.isRecording)
                 Spacer()
                 Menu {
-                    Button(model.l("填入 Codex 聚焦宏")) { fillCodex() }
-                } label: { Label(model.l("模板"), systemImage: "sparkles") }
+                    Button(model.l("Fill Codex Focus Macro")) { fillCodex() }
+                } label: { Label(model.l("Templates"), systemImage: "sparkles") }
                     .menuStyle(.borderlessButton).padding(.horizontal, 10).frame(height: 34)
                     .background(Palette.surface, in: RoundedRectangle(cornerRadius: 6)).fixedSize().disabled(recorder.isRecording)
             }
@@ -233,19 +233,19 @@ struct ActionEditor: View {
                         stepRow(offset, step: step)
                     }
                     if steps.isEmpty {
-                        Text(model.l("暂无步骤"))
+                        Text(model.l("No steps yet"))
                             .foregroundStyle(.secondary).padding(36)
                     }
                 }
             }.frame(height: 230)
             HStack(spacing: 8) {
-                Button(model.l("添加 APP")) {
+                Button(model.l("Add App")) {
                     if let target = chooseApplication() { steps.append(StepDraft(action: .application(target))) }
                 }
-                Button(model.l("添加组合键")) { steps.append(StepDraft(action: .keyboard([KeyEntry(code: 0x28)]))) }
-                Button(model.l("添加等待")) { steps.append(StepDraft(action: .delay(0.8))) }
+                Button(model.l("Add Shortcut")) { steps.append(StepDraft(action: .keyboard([KeyEntry(code: 0x28)]))) }
+                Button(model.l("Add Delay")) { steps.append(StepDraft(action: .delay(0.8))) }
                 Spacer()
-                Text(model.lf("%d / 32 步", steps.count)).foregroundStyle(.secondary)
+                Text(model.lf("%d / 32 steps", steps.count)).foregroundStyle(.secondary)
             }.disabled(steps.count >= 32 || recorder.isRecording)
         }
     }
@@ -258,15 +258,15 @@ struct ActionEditor: View {
                 case .application(let target):
                     applicationRow(target) { steps[offset].action = .application($0) }
                 case .delay:
-                    Label(model.l("等待"), systemImage: "clock")
-                    TextField(model.l("秒"), text: Binding(get: { steps[offset].delayText }, set: { steps[offset].delayText = $0 }))
+                    Label(model.l("Delay"), systemImage: "clock")
+                    TextField(model.l("Seconds"), text: Binding(get: { steps[offset].delayText }, set: { steps[offset].delayText = $0 }))
                         .textFieldStyle(OlanziTextFieldStyle()).frame(width: 80)
-                    Text(model.l("秒（0.05–10）")).foregroundStyle(.secondary)
+                    Text(model.l("seconds (0.05–10)")).foregroundStyle(.secondary)
                     Spacer()
                 case .keyboard(let keys):
                     Label(model.actionLabel(entries: keys), systemImage: "keyboard").lineLimit(2)
                     Spacer()
-                    Button(model.l(recordingID == step.id ? "按下组合键…" : "录制组合键")) {
+                    Button(model.l(recordingID == step.id ? "Press a shortcut…" : "Record Shortcut")) {
                         error = nil
                         recordingID = step.id
                         recorder.start(window: NSApp.keyWindow)
@@ -274,14 +274,14 @@ struct ActionEditor: View {
                     }.disabled(recorder.isRecording)
                 }
                 Button { steps.swapAt(offset, offset - 1) } label: { Image(systemName: "arrow.up") }
-                    .disabled(offset == 0 || recorder.isRecording).help(model.l("上移"))
-                    .accessibilityLabel(model.l("上移"))
+                    .disabled(offset == 0 || recorder.isRecording).help(model.l("Move Up"))
+                    .accessibilityLabel(model.l("Move Up"))
                 Button { steps.swapAt(offset, offset + 1) } label: { Image(systemName: "arrow.down") }
-                    .disabled(offset == steps.count - 1 || recorder.isRecording).help(model.l("下移"))
-                    .accessibilityLabel(model.l("下移"))
+                    .disabled(offset == steps.count - 1 || recorder.isRecording).help(model.l("Move Down"))
+                    .accessibilityLabel(model.l("Move Down"))
                 Button { steps.remove(at: offset) } label: { Image(systemName: "trash") }
-                    .disabled(recorder.isRecording).help(model.l("删除步骤"))
-                    .accessibilityLabel(model.l("删除步骤"))
+                    .disabled(recorder.isRecording).help(model.l("Delete Step"))
+                    .accessibilityLabel(model.l("Delete Step"))
             }
             if case .keyboard(let keys) = step.action {
                 HStack {
@@ -292,7 +292,7 @@ struct ActionEditor: View {
                             steps[offset].action = .keyboard(updated)
                         })).toggleStyle(OlanziToggleStyle())
                     }
-                    Menu(model.l("选择按键")) {
+                    Menu(model.l("Choose Key")) {
                         ForEach(KeyCatalog.categories, id: \.self) { category in
                             Menu(model.categoryTitle(category)) {
                                 ForEach(KeyCatalog.options.filter { $0.category == category && model.isSupported($0.code) }) { key in
@@ -315,24 +315,24 @@ struct ActionEditor: View {
     private func applicationRow(_ target: ApplicationTarget?, set: @escaping (ApplicationTarget) -> Void) -> some View {
         HStack {
             Image(systemName: "app")
-            Text(target?.name ?? model.l("尚未选择 APP"))
+            Text(target?.name ?? model.l("No app selected"))
                 .help(target?.path ?? "")
             Spacer()
-            Button(model.l("选择 APP…")) { if let target = chooseApplication() { set(target) } }
+            Button(model.l("Choose App…")) { if let target = chooseApplication() { set(target) } }
                 .disabled(recorder.isRecording)
         }
     }
 
     private func chooseApplication() -> ApplicationTarget? {
         let panel = NSOpenPanel()
-        panel.title = model.l("选择 APP")
+        panel.title = model.l("Choose App")
         panel.allowedContentTypes = [.applicationBundle]
         panel.directoryURL = URL(fileURLWithPath: "/Applications")
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
         guard panel.runModal() == .OK, let url = panel.url else { return nil }
         guard let bundle = Bundle(url: url), let identifier = bundle.bundleIdentifier else {
-            error = "请选择有效的 macOS APP。"; return nil
+            error = "Choose a valid macOS app."; return nil
         }
         return ApplicationTarget(bundleIdentifier: identifier, path: url.path,
                                  name: url.deletingPathExtension().lastPathComponent)
@@ -340,13 +340,13 @@ struct ActionEditor: View {
 
     private func fillCodex() {
         guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.openai.codex") else {
-            error = "未找到 Codex，请使用添加 APP 选择应用。"; return
+            error = "Codex was not found. Use Add App to choose it."; return
         }
         steps = [StepDraft(action: .application(ApplicationTarget(bundleIdentifier: "com.openai.codex", path: url.path, name: "Codex"))),
                  StepDraft(action: .delay(0.8)),
                  StepDraft(action: .keyboard([0xE0, 0xE2, 0xE3, 0x0C].map { KeyEntry(code: $0) }))]
         error = nil
-        if name.isEmpty { name = model.l("聚焦 Codex") }
+        if name.isEmpty { name = model.l("Focus Codex") }
         if codeMode {
             do { codeSource = try QMKMacroCodec.encode(try validatedSteps()) }
             catch { self.error = error.localizedDescription }

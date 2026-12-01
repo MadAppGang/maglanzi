@@ -4,7 +4,7 @@ import XCTest
 @testable import OlanziCore
 
 private struct TestFnError: LocalizedError {
-    var errorDescription: String? { "测试故障" }
+    var errorDescription: String? { "Test failure" }
 }
 
 private final class FakeFnBackend: FnBackend {
@@ -77,7 +77,7 @@ final class FnTests: XCTestCase {
                                       checkAccessibility: { false },
                                       probeListening: { probeGranted })
         XCTAssertEqual(backend.permissions().input, false)
-        // 实测故障：同一进程的 HID/CG 预检仍拒绝，但键盘监听已可创建。
+        // Observed failure: the HID/CG preflight in the same process still refuses, but a keyboard listener can already be created.
         probeGranted = true
         XCTAssertEqual(backend.permissions().input, true)
         XCTAssertFalse(backend.permissions().accessibility)
@@ -89,7 +89,7 @@ final class FnTests: XCTestCase {
         let backend = NativeFnBackend(checkInput: { kIOHIDAccessTypeDenied },
                                       checkListening: { true }, checkPosting: { false },
                                       checkAccessibility: { false },
-                                      probeListening: { XCTFail("已通过预检时不创建监听探针"); return false })
+                                      probeListening: { XCTFail("No listener probe is created once preflight passes"); return false })
         XCTAssertEqual(backend.permissions().input, true)
     }
 
@@ -136,8 +136,8 @@ final class FnTests: XCTestCase {
         backend.accessibilityPermission = false
         let bridge = MacFnBridge(backend: backend)
         bridge.synchronize(enabled: true, connected: true, online: true)
-        XCTAssertTrue(bridge.status.error?.contains("辅助功能") == true)
-        XCTAssertFalse(bridge.status.error?.contains("输入监控") == true)
+        XCTAssertTrue(bridge.status.error?.contains("Accessibility") == true)
+        XCTAssertFalse(bridge.status.error?.contains("Input Monitoring") == true)
         XCTAssertEqual(backend.requests, 0)
         backend.accessibilityPermission = true
         bridge.requestPermissions()
@@ -180,7 +180,7 @@ final class FnTests: XCTestCase {
         XCTAssertEqual(FnReport.decode(reportID: 3, data: [0, 0, 1, 1, 0, 0, 0, 0]), false)
         XCTAssertEqual(FnReport.decode(reportID: 3, data: [0, 0, 1, 2, 0, 0, 0, 0]), false)
         XCTAssertEqual(FnReport.decode(reportID: 3, data: [0, 0, 1, 3, 0, 0, 0, 0]), false)
-        // 其他正常键与一个自定义键可以共存。
+        // Other ordinary keys can coexist with one custom key.
         XCTAssertEqual(FnReport.decode(reportID: 3, data: [2, 0, 1, 4, 0, 0, 0, 0]), true)
     }
 
@@ -272,13 +272,13 @@ final class FnTests: XCTestCase {
         let bridge = MacFnBridge(backend: backend)
         bridge.synchronize(enabled: true, connected: true, online: true)
         backend.onReport?(3, press)
-        backend.onLost?("设备已拔出")
+        backend.onLost?("Device unplugged")
         backend.onReport?(3, press)
         XCTAssertEqual(backend.posts, [true, false])
         XCTAssertFalse(bridge.status.active)
         bridge.pump()
         XCTAssertEqual(backend.closeCount, 1)
-        XCTAssertEqual(bridge.status.error, "设备已拔出")
+        XCTAssertEqual(bridge.status.error, "Device unplugged")
     }
 
     func testPermissionRetryDoesNotPromptAndEventuallyOpens() {
@@ -327,7 +327,7 @@ final class FnTests: XCTestCase {
         bridge.synchronize(enabled: false, connected: true, online: true)
         XCTAssertTrue(bridge.status.pressed)
         XCTAssertEqual(backend.closeCount, 0)
-        XCTAssertTrue(bridge.status.error?.contains("松开") == true)
+        XCTAssertTrue(bridge.status.error?.contains("release") == true)
         backend.failedUpAttempts = 0
         bridge.pump()
         XCTAssertFalse(bridge.status.pressed)
@@ -357,7 +357,7 @@ final class FnTests: XCTestCase {
         XCTAssertEqual(backend.posts, [false])
         XCTAssertFalse(bridge.status.active)
         XCTAssertFalse(bridge.status.pressed)
-        XCTAssertTrue(bridge.status.error?.contains("报文处理失败") == true)
+        XCTAssertTrue(bridge.status.error?.contains("Fn report") == true)
     }
 
     func testLongHoldDoesNotUseArbitraryTimeout() {

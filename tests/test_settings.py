@@ -1,4 +1,4 @@
-"""本机开关持久化和演示隔离。"""
+"""Local switch persistence and demo isolation."""
 import json
 from pathlib import Path
 import tempfile

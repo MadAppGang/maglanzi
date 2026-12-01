@@ -60,14 +60,14 @@ private final class MemoryHostStore: @unchecked Sendable {
     func load() throws -> HostKeymap? {
         try lock.withLock {
             loadCount += 1
-            if badLoad { throw DeviceProtocolError.message("损坏配置测试") }
+            if badLoad { throw DeviceProtocolError.message("Corrupt configuration test") }
             return stored
         }
     }
     func save(_ value: HostKeymap) throws {
         try lock.withLock {
             saveCount += 1
-            if badSave { throw DeviceProtocolError.message("持久化失败测试") }
+            if badSave { throw DeviceProtocolError.message("Persistence failure test") }
             stored = value
         }
     }
@@ -127,7 +127,7 @@ final class HostServiceTests: XCTestCase {
         }, onChange: { snapshots.append($0) })
     }
     private func stop(_ service: NativeDeviceService) {
-        let done = expectation(description: "工作线程退出")
+        let done = expectation(description: "Worker thread exits")
         service.stop { done.fulfill() }
         wait(for: [done], timeout: 2)
     }
@@ -234,7 +234,7 @@ final class HostServiceTests: XCTestCase {
         store.setSaveFailure(true)
         var mark = snapshots.count
         service.applyHostKeymap(map(code: 0x69))
-        let failed = try XCTUnwrap(snapshots.wait(after: mark) { !$0.busy && $0.error?.contains("持久化失败测试") == true })
+        let failed = try XCTUnwrap(snapshots.wait(after: mark) { !$0.busy && $0.error?.contains("Persistence failure test") == true })
         XCTAssertEqual(failed.hostKeymap, original)
         XCTAssertEqual(store.value, original)
         transport.onNextQuery { device in
@@ -244,17 +244,56 @@ final class HostServiceTests: XCTestCase {
         mark = snapshots.count
         service.connect()
         let checked = try XCTUnwrap(snapshots.wait(after: mark) { !$0.busy && $0.online == true })
-        XCTAssertTrue(checked.error?.contains("持久化失败测试") == true)
+        XCTAssertTrue(checked.error?.contains("Persistence failure test") == true)
         XCTAssertEqual(actions.codes, [0x68, 0x68])
         mark = snapshots.count
         service.refresh()
         let refreshed = try XCTUnwrap(snapshots.wait(after: mark) { !$0.busy && $0.online == true })
-        XCTAssertTrue(refreshed.error?.contains("持久化失败测试") == true)
+        XCTAssertTrue(refreshed.error?.contains("Persistence failure test") == true)
         XCTAssertEqual(transport.writes, 0)
         store.setSaveFailure(false)
         mark = snapshots.count
         service.applyHostKeymap(map(code: 0x69))
         XCTAssertNotNil(snapshots.wait(after: mark) { !$0.busy && $0.error == nil && $0.hostKeymap == self.map(code: 0x69) })
+    }
+
+    func testTheAppInFrontChoosesItsProfile() throws {
+        let store = MemoryHostStore(map(code: 0x68))
+        let transport = HostServiceTransport()
+        let snapshots = HostSnapshots()
+        let actions = HostActionLog()
+        let service = service(store, transport: transport, snapshots: snapshots, actions: actions)
+        defer { stop(service) }
+        service.start()
+        XCTAssertNotNil(snapshots.wait { $0.online == true && $0.hostKeymap == self.map(code: 0x68) })
+        let editor = AppProfile(name: "Editor", apps: [ProfileApp(bundleIdentifier: "com.apple.TextEdit", name: "TextEdit")],
+                                keymap: map(code: 0x69))
+        var mark = snapshots.count
+        service.applyAppProfiles([editor])
+        XCTAssertNotNil(snapshots.wait(after: mark) { $0.appProfiles == [editor] })
+        func press() {
+            transport.onNextQuery { device in
+                device.onKeyEvent?(.init(index: 0, pressed: true))
+                device.onKeyEvent?(.init(index: 0, pressed: false))
+            }
+            let mark = snapshots.count
+            service.connect()
+            XCTAssertNotNil(snapshots.wait(after: mark) { !$0.busy && $0.online == true })
+        }
+        mark = snapshots.count
+        service.setFrontmostApplication("com.apple.TextEdit")
+        let inEditor = try XCTUnwrap(snapshots.wait(after: mark) { $0.activeAppProfile == editor.id })
+        XCTAssertEqual(inEditor.activeKeymap, map(code: 0x69))
+        press()
+        mark = snapshots.count
+        service.setFrontmostApplication("com.apple.Safari")
+        XCTAssertNotNil(snapshots.wait(after: mark) { $0.frontmostApplication == "com.apple.Safari" && $0.activeAppProfile == nil })
+        press()
+        XCTAssertEqual(actions.codes, [0x69, 0x69, 0x68, 0x68])
+        // An app belongs to one profile only.
+        var copy = editor
+        copy.id = UUID()
+        XCTAssertThrowsError(try AppProfiles.validate([editor, copy]))
     }
 
     func testCorruptLoadDoesNotSeedOverwriteOrActivateFallback() throws {
@@ -265,7 +304,7 @@ final class HostServiceTests: XCTestCase {
         let service = service(store, transport: transport, snapshots: snapshots)
         defer { stop(service) }
         service.start()
-        let failed = try XCTUnwrap(snapshots.wait { $0.online == true && $0.error?.contains("损坏配置测试") == true })
+        let failed = try XCTUnwrap(snapshots.wait { $0.online == true && $0.error?.contains("Corrupt configuration test") == true })
         XCTAssertNil(failed.hostKeymap)
         XCTAssertFalse(failed.hostConfigurationMissing)
         XCTAssertFalse(failed.fn.active)
@@ -273,7 +312,7 @@ final class HostServiceTests: XCTestCase {
         let mark = snapshots.count
         service.refresh()
         let refreshed = try XCTUnwrap(snapshots.wait(after: mark) { !$0.busy && $0.online == true })
-        XCTAssertTrue(refreshed.error?.contains("损坏配置测试") == true)
+        XCTAssertTrue(refreshed.error?.contains("Corrupt configuration test") == true)
         XCTAssertEqual(store.counts.0, 1)
         XCTAssertEqual(store.counts.1, 0)
         XCTAssertEqual(transport.writes, 0)
@@ -300,7 +339,7 @@ final class HostServiceTests: XCTestCase {
         let failedID = UUID()
         service.applyHostKeymap(.defaultKeymap, requestID: failedID)
         let failed = try XCTUnwrap(snapshots.wait { !$0.busy && $0.hostSaveResult?.requestID == failedID })
-        XCTAssertTrue(failed.hostSaveResult?.error?.contains("持久化失败测试") == true)
+        XCTAssertTrue(failed.hostSaveResult?.error?.contains("Persistence failure test") == true)
         XCTAssertNil(failed.hostKeymap)
         XCTAssertTrue(failed.hostConfigurationMissing)
         XCTAssertFalse(failed.fn.active)
@@ -459,7 +498,7 @@ final class HostServiceTests: XCTestCase {
         let firstID = UUID()
         service.applyHostKeymap(map(code: 0x29), requestID: firstID)
         let failed = try XCTUnwrap(snapshots.wait { !$0.busy && $0.hostSaveResult?.requestID == firstID })
-        XCTAssertTrue(failed.hostSaveResult?.error?.contains("持久化失败测试") == true)
+        XCTAssertTrue(failed.hostSaveResult?.error?.contains("Persistence failure test") == true)
         var mark = snapshots.count
         service.checkFnPermissions()
         let checked = try XCTUnwrap(snapshots.wait(after: mark) { !$0.busy })
@@ -518,7 +557,7 @@ final class HostServiceTests: XCTestCase {
             device.onKeyEvent?(.init(index: 0, pressed: true))
             device.onKeyEvent?(.init(index: 0, pressed: false))
             device.onKeyEvent?(.init(index: 1, pressed: true))
-            // 权限检查先入队，再收到 sleep/wake，旧任务也必须看到暂停标记。
+            // The permission check is queued before sleep/wake arrives; the older task must still see the pause flag.
             service.checkFnPermissions()
             service.suspendForSystemSleep()
             service.resumeAfterSystemWake()
@@ -531,7 +570,7 @@ final class HostServiceTests: XCTestCase {
         service.connect()
         XCTAssertNotNil(snapshots.wait(after: mark) { !$0.connected && !$0.busy })
         mark = snapshots.count
-        // 等待工作线程恢复；若恢复快于读取 mark，追加一次连接保证后续快照。
+        // Wait for the worker to resume; if it resumes before mark is read, one extra connect guarantees a later snapshot.
         service.connect()
         XCTAssertNotNil(snapshots.wait(after: mark) { $0.online == true && !$0.busy && $0.fn.active })
         XCTAssertTrue(actions.codes.isEmpty)

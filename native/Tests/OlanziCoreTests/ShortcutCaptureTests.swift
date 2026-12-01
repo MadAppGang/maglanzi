@@ -55,7 +55,7 @@ final class ShortcutCaptureTests: XCTestCase {
                 XCTAssertEqual($0 as? ShortcutCaptureError, .modifierOnly)
             }
         }
-        // 这些音量键及未知虚拟键没有现有普通键盘映射，不猜测媒体 usage。
+        // These volume keys and unknown virtual keys have no existing ordinary keyboard mapping; no media usage is guessed.
         for key: UInt16 in [72, 73, 74, 0xFF, 0xFFFF] {
             XCTAssertThrowsError(try capture(key)) {
                 XCTAssertEqual($0 as? ShortcutCaptureError, .unsupportedKey(key))
@@ -89,7 +89,7 @@ final class ShortcutCaptureTests: XCTestCase {
         XCTAssertEqual(session.candidate.map(\.code), [0x04, 0x05])
         try session.receiveKeyUp(keyCode: 11, flags: 0)
         XCTAssertTrue(session.isComplete)
-        // 完成后的下一个字符不得串入已录制组合。
+        // The next character after completion must not leak into the recorded combination.
         try session.receiveKeyDown(keyCode: 8, flags: 0)
         XCTAssertEqual(session.candidate.map(\.code), [0x04, 0x05])
     }
@@ -114,7 +114,7 @@ final class ShortcutCaptureTests: XCTestCase {
         try session.receiveFlagsChanged(keyCode: 59, flags: control)
         try session.receiveKeyDown(keyCode: 11, flags: control)
         try session.receiveKeyDown(keyCode: 0, flags: control)
-        // 修饰键先释放，仍有普通键按住，录制不能提前结束。
+        // The modifier is released first while an ordinary key is still held; recording must not end early.
         try session.receiveFlagsChanged(keyCode: 59, flags: 0)
         try session.receiveKeyUp(keyCode: 11, flags: 0)
         XCTAssertFalse(session.isComplete)
@@ -240,7 +240,7 @@ final class ShortcutCaptureTests: XCTestCase {
         try session.receiveFlagsChanged(keyCode: 55, flags: command)
         try session.receiveKeyDown(keyCode: 0, flags: command)
         XCTAssertEqual(session.heldKeyCodes, [0])
-        // Command 已松开，但普通键的 keyUp 没有送达窗口。
+        // Command is released, but the ordinary key's keyUp never reached the window.
         try session.receiveFlagsChanged(keyCode: 55, flags: 0)
         XCTAssertFalse(session.isComplete)
         try session.reconcileReleasedKeys(pressedKeyCodes: [], flags: 0)
@@ -275,7 +275,7 @@ final class ShortcutCaptureTests: XCTestCase {
         try session.reconcileReleasedKeys(pressedKeyCodes: [11, 63], flags: flags)
         XCTAssertTrue(session.isComplete)
         XCTAssertEqual(session.candidate.map(\.code), [0x04])
-        // 完成后轮询不能重新开启录制或更改已封存的组合。
+        // Polling after completion must not restart recording or change the sealed combination.
         try session.reconcileReleasedKeys(pressedKeyCodes: [0, 11, 63], flags: flags)
         XCTAssertTrue(session.heldKeyCodes.isEmpty)
         XCTAssertEqual(session.candidate.map(\.code), [0x04])
@@ -290,7 +290,7 @@ final class ShortcutCaptureTests: XCTestCase {
         try session.reconcileReleasedKeys(pressedKeyCodes: [63], flags: 0)
         XCTAssertFalse(session.isComplete)
         XCTAssertEqual(session.heldKeyCodes, [63])
-        // function 位可能来自其它功能键；已观测 Fn 的物理状态才决定其释放。
+        // The function bit may come from other function keys; only the observed physical Fn state decides its release.
         try session.reconcileReleasedKeys(pressedKeyCodes: [], flags: function)
         XCTAssertTrue(session.isComplete)
         XCTAssertEqual(session.candidate.map(\.code), [1, 0x04])

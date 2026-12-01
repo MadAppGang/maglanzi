@@ -1,0 +1,25 @@
+# Every speech model scored against the reference, and two controls: `reference` returns the
+# reference itself, `nothing` returns an empty transcript. Local models are named as in Olanzi.
+description: "which speech model transcribes my dictations best"
+bench: ./private/madbench.yaml
+guard_changes:
+  allow: [harness/model]
+variants:
+  - {name: parakeet-unified-en-0.6b, params: {model: "local:parakeet-unified-en-0.6b"}}
+  - {name: nemotron-3.5-asr-streaming-0.6b, params: {model: "local:nemotron-3.5-asr-streaming-0.6b"}}
+  - {name: parakeet-tdt-0.6b-v3, params: {model: "local:parakeet-tdt-0.6b-v3"}}
+  - {name: parakeet-tdt-0.6b-v2, params: {model: "local:parakeet-tdt-0.6b-v2"}}
+  - {name: qwen3-asr-0.6b-q8, params: {model: "local:qwen3-asr-0.6b-q8"}}
+  - {name: whisper-large-v3-turbo, params: {model: "local:whisper-large-v3-turbo-local"}}
+  - {name: canary-1b-v2, params: {model: "local:canary-1b-v2"}}
+  - {name: qwen3-asr-1.7b-q8, params: {model: "local:qwen3-asr-1.7b-q8"}}
+  - {name: cohere-transcribe-q8, params: {model: "local:cohere-transcribe-q8"}}
+  - {name: qwen3-asr-1.7b-bf16, params: {model: "local:qwen3-asr-1.7b-bf16"}}
+  - {name: gpt-4o-mini-transcribe, params: {model: "openAI:gpt-4o-mini-transcribe"}}
+  - {name: whisper-1, params: {model: "openAI:whisper-1"}}
+  - {name: scribe_v2, params: {model: "elevenLabs:scribe_v2"}}
+  - {name: scribe_v3, params: {model: "elevenLabs:scribe_v3"}}
+  - {name: gpt-transcribe, params: {model: "openAI:gpt-transcribe"}}
+  - {name: gpt-4o-transcribe, params: {model: "openAI:gpt-4o-transcribe"}}
+  - {name: reference, params: {model: reference}}
+  - {name: nothing, params: {model: nothing}}

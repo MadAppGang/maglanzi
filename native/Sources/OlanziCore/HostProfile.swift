@@ -34,7 +34,7 @@ public struct HostProfile: Codable, Identifiable, Equatable, Sendable {
         let sourceVersion = try values.decode(Int.self, forKey: .version)
         switch sourceVersion {
         case 1:
-            // 旧版只记录六个单键；迁移时保留标识、名称，不擅自增加手势。
+            // Old versions stored only six single keys; migration keeps IDs and names and adds no gestures.
             let codes = try values.decode([UInt8].self, forKey: .codes)
             keymap = try HostKeymap.fromDeviceBindings(codes.enumerated().map {
                 KeyBinding(index: $0.offset, entries: [KeyEntry(code: $0.element)])

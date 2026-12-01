@@ -42,7 +42,7 @@ jobs:
         run: make release
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: Olanzi-macOS-CI
-          path: build/Olanzi-*.dmg
+          name: Molanzi-macOS-CI
+          path: build/Molanzi-*.dmg
           if-no-files-found: error
           retention-days: 7

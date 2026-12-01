@@ -1,4 +1,4 @@
-"""仅将 AU05 的自定义 HID 键码转换为当前 Mac 会话的 Fn 事件。"""
+"""Converts only the AU05's custom HID key code into Fn events for the current Mac session."""
 from __future__ import annotations
 
 import ctypes
@@ -10,7 +10,7 @@ FN_KEYCODE = 63
 
 
 def decode_fn_report(report_id, data):
-    """返回按下状态；非键盘/非完整报文返回 None，rollover 不触发 Fn。"""
+    """Return the pressed state; non-keyboard or incomplete reports return None, and rollover does not trigger Fn."""
     if report_id != 3:
         return None
     if len(data) == 9:
@@ -24,15 +24,15 @@ def decode_fn_report(report_id, data):
 
 
 def fn_event_flags(hardware_flags, pressed):
-    """本桥接不写入硬件源状态，松开时保留真实 Fn 和其他修饰键。"""
+    """This bridge does not write hardware source state; release keeps the real Fn and other modifier keys."""
     return hardware_flags | FN_FLAG if pressed else hardware_flags
 
 
 class MacFnBackend:
-    """由设备工作线程持有；独立打开标准接口，不影响厂商通信句柄。"""
+    """Owned by the device worker thread; opens the standard interface separately without affecting the vendor channel handle."""
     def __init__(self):
         if sys.platform != "darwin":
-            raise RuntimeError("Mac Fn 桥接仅支持 macOS。")
+            raise RuntimeError("The Mac Fn bridge only supports macOS.")
         import vibekey as api
         self.api = api
         self.dev = self.source = self.runloop = None
@@ -69,20 +69,20 @@ class MacFnBackend:
                 bool(self.ax.AXIsProcessTrusted() and self.cg.CGPreflightPostEventAccess()))
 
     def request_permissions(self):
-        # 只有用户显式点击时才请求，后台重试始终使用无弹框查询。
+        # Request only on an explicit user click; background retries always use the prompt-free query.
         self.api.iok.IOHIDRequestAccess(1)
         self.cg.CGRequestPostEventAccess()
 
     @staticmethod
     def matches_device(vendor, product, usage_page, usage):
-        # 实测接口 2 由 Consumer 主集合开头，同时带键盘 Report ID 3。
+        # Measured: interface 2 starts with the Consumer top-level collection and also carries keyboard Report ID 3.
         return vendor == 0xFFF1 and product == 0x00DD and (usage_page, usage) in ((12, 1), (1, 6))
 
     def _candidates(self):
         api = self.api
         matching = api.iok.IOServiceMatching(b"IOHIDDevice")
         if not matching:
-            raise RuntimeError("无法枚举 Vibe Key 输入接口。")
+            raise RuntimeError("Cannot enumerate the Vibe Key input interface.")
         handed_off = False
         iterator = ctypes.c_uint32()
         candidates = []
@@ -90,16 +90,16 @@ class MacFnBackend:
             for name, value in (("VendorID", 0xFFF1), ("ProductID", 0x00DD)):
                 number = api.cfnum(value)
                 if not number:
-                    raise RuntimeError("无法创建 HID 匹配条件。")
+                    raise RuntimeError("Cannot create the HID matching dictionary.")
                 try:
                     api.cf.CFDictionarySetValue(matching, api.cfstr(name), number)
                 finally:
                     api.cf.CFRelease(number)
-            # IOServiceGetMatchingServices 消耗 matching 的引用，即使调用失败也一样。
+            # IOServiceGetMatchingServices consumes the matching reference, even when the call fails.
             handed_off = True
             rc = api.iok.IOServiceGetMatchingServices(0, matching, ctypes.byref(iterator))
             if rc:
-                raise RuntimeError(f"Fn 输入接口枚举失败：0x{rc & 0xFFFFFFFF:08X}")
+                raise RuntimeError(f"Fn input interface enumeration failed: 0x{rc & 0xFFFFFFFF:08X}")
             while True:
                 service = api.iok.IOIteratorNext(iterator)
                 if not service:
@@ -132,23 +132,23 @@ class MacFnBackend:
         if len(candidates) != 1:
             for dev in candidates:
                 api.cf.CFRelease(dev)
-            raise RuntimeError("Fn 桥接需要恰好一个 Vibe Key 标准输入接口。")
+            raise RuntimeError("The Fn bridge needs exactly one Vibe Key standard input interface.")
         dev = candidates[0]
         rc = api.iok.IOHIDDeviceOpen(dev, 0)
         if rc:
             api.cf.CFRelease(dev)
-            detail = {0xE00002E2: "请在系统设置的输入监控中授权当前终端并重启终端",
-                      0xE00002C5: "输入接口被占用，请关闭 Studio 或其他抓包程序"}.get(
-                          rc & 0xFFFFFFFF, "无法打开 Fn 输入接口")
-            raise RuntimeError(f"{detail}（0x{rc & 0xFFFFFFFF:08X}）。")
+            detail = {0xE00002E2: "Grant the current terminal Input Monitoring in System Settings and restart the terminal",
+                      0xE00002C5: "The input interface is busy; close Studio or other capture programs"}.get(
+                          rc & 0xFFFFFFFF, "Cannot open the Fn input interface")
+            raise RuntimeError(f"{detail} (0x{rc & 0xFFFFFFFF:08X}).")
         self.dev = dev
         self.callback_error = None
         self.on_report, self.on_lost = on_report, on_lost
         try:
-            # 私有源和 session tap 使合成 Fn 不污染用于合并修饰键的 HID 硬件状态。
+            # A private source and a session tap keep synthetic Fn from contaminating the HID hardware state used to merge modifier keys.
             self.source = self.cg.CGEventSourceCreate(-1)
             if not self.source:
-                raise RuntimeError("无法创建 Mac Fn 事件源。")
+                raise RuntimeError("Cannot create the Mac Fn event source.")
             self.runloop = api.cf.CFRunLoopGetCurrent()
             self.buf = (ctypes.c_uint8 * api.MAX_REPORT)()
             self.callback = api.ReportCB(self._on_report)
@@ -164,13 +164,13 @@ class MacFnBackend:
             raise
 
     def _notify_lost(self, message):
-        # 所有 ctypes 回调都在边界捕获异常，避免静默失效被误诊为设备休眠。
+        # Every ctypes callback catches exceptions at the boundary, so a silent failure is never misdiagnosed as device sleep.
         self.callback_error = message
         try:
             if self.on_lost:
                 self.on_lost(message)
         except Exception:
-            # 正常桥接回调不会抛异常；此兜底仍明确记录错误供 pump 检查。
+            # Normal bridge callbacks do not raise; this fallback still records the error explicitly for pump to check.
             self.callback_error = message
 
     def _on_report(self, _ctx, result, sender, report_type, report_id, report, length):
@@ -178,28 +178,28 @@ class MacFnBackend:
             if sender != self.dev or report_type != 0:
                 return
             if result:
-                raise RuntimeError(f"Fn 输入读取失败：0x{result & 0xFFFFFFFF:08X}")
+                raise RuntimeError(f"Fn input read failed: 0x{result & 0xFFFFFFFF:08X}")
             if report_id != 3 or length not in (8, 9):
                 return
             self.on_report(report_id, bytes(report[:length]))
         except Exception as exc:
-            self._notify_lost(f"Fn 输入回调失败：{exc}")
+            self._notify_lost(f"Fn input callback failed: {exc}")
 
     def _on_remove(self, _ctx, _result, sender):
-        # 同线程注销后到达的旧通知不能影响重新连接的句柄。
+        # A stale notification arriving after same-thread unregistration must not affect a reconnected handle.
         if self.dev and sender == self.dev:
-            self._notify_lost("Vibe Key 输入接口已断开。")
+            self._notify_lost("Vibe Key input interface disconnected.")
 
     def post_fn(self, pressed):
         if not self.source:
-            raise RuntimeError("Mac Fn 事件源尚未就绪。")
-        # 读取的是修饰键位掩码，既不读取也不记录其他键盘输入。
+            raise RuntimeError("The Mac Fn event source is not ready.")
+        # Reads only the modifier bitmask; never reads or records other keyboard input.
         flags = fn_event_flags(self.cg.CGEventSourceFlagsState(1), pressed)
         event = self.cg.CGEventCreateKeyboardEvent(self.source, FN_KEYCODE, pressed)
         if not event:
-            raise RuntimeError("无法创建 Mac Fn 事件。")
+            raise RuntimeError("Cannot create the Mac Fn event.")
         try:
-            # Fn 是修饰键，按下和松开均为 flagsChanged。
+            # Fn is a modifier key, so both press and release are flagsChanged.
             self.cg.CGEventSetType(event, 12)
             self.cg.CGEventSetFlags(event, flags)
             self.cg.CGEventPost(1, event)
@@ -236,11 +236,11 @@ class MacFnBackend:
         self.buf = self.callback = self.removal_callback = self.runloop = None
         self.on_report = self.on_lost = None
         if errors:
-            raise RuntimeError("Fn 资源清理失败：" + "；".join(errors))
+            raise RuntimeError("Fn resource cleanup failed: " + "; ".join(errors))
 
 
 class FnBridge:
-    """默认关闭；同步状态、权限重试和回调均运行在唯一设备线程。"""
+    """Off by default; state sync, permission retries and callbacks all run on the single device thread."""
     def __init__(self, demo=False, backend=None):
         self.demo = demo
         self.backend = backend
@@ -258,7 +258,7 @@ class FnBridge:
 
     def set_enabled(self, enabled):
         if type(enabled) is not bool:
-            raise ValueError("Fn 桥接开关必须是布尔值。")
+            raise ValueError("The Fn bridge switch must be a boolean.")
         self.state["enabled"] = enabled
         self._next_retry = 0
         if not enabled:
@@ -294,7 +294,7 @@ class FnBridge:
                 self._next_retry = 0
                 self.pump()
             except Exception as exc:
-                self.state["error"] = f"Fn 权限请求失败：{exc}"
+                self.state["error"] = f"Fn permission request failed: {exc}"
         return self.snapshot()
 
     def _update_permissions(self):
@@ -319,7 +319,7 @@ class FnBridge:
             if self.state["pressed"]:
                 return
         if self.demo:
-            # 演示状态不表示真实权限或真实注入，只展示开关和配置。
+            # Demo state does not represent real permissions or real injection; it only shows the switch and configuration.
             self.state["active"] = False
             return
         if time.monotonic() < self._next_retry:
@@ -328,7 +328,7 @@ class FnBridge:
         try:
             if not self._update_permissions():
                 self._stop()
-                self.state["error"] = "Mac Fn 需要当前终端的输入监控和辅助功能权限；授权后重启终端。"
+                self.state["error"] = "Mac Fn needs Input Monitoring and Accessibility permissions for the current terminal; restart the terminal after granting them."
                 return
             if not self._opened:
                 self._get_backend().open(self._on_report, self._on_lost)
@@ -336,7 +336,7 @@ class FnBridge:
             self.state.update(active=True, error=None)
         except Exception as exc:
             self._stop()
-            self.state["error"] = f"Mac Fn 桥接不可用：{exc}"
+            self.state["error"] = f"Mac Fn bridge unavailable: {exc}"
 
     def _on_report(self, report_id, data):
         try:
@@ -346,14 +346,14 @@ class FnBridge:
             if pressed is None or pressed == self.state["pressed"]:
                 return
             if pressed:
-                # 先记录可能已提交的按下，出现异常也必须尝试释放。
+                # Record a press that may already have been posted first, so a release is still attempted if an exception occurs.
                 self.state["pressed"] = True
                 self.backend.post_fn(True)
                 self.state["events"] += 1
             else:
                 self.release()
         except Exception as exc:
-            self._on_lost(f"Fn 报文处理失败：{exc}")
+            self._on_lost(f"Fn report handling failed: {exc}")
 
     def _on_lost(self, message):
         self.state.update(active=False, error=message)
@@ -367,7 +367,7 @@ class FnBridge:
                 self.state["pressed"] = False
                 self.state["events"] += 1
             except Exception as exc:
-                self.state["error"] = f"Fn 松开事件发送失败：{exc}"
+                self.state["error"] = f"Failed to send Fn release event: {exc}"
                 self.state["active"] = False
                 self._fault = self.state["error"]
         return self.snapshot()
@@ -375,20 +375,20 @@ class FnBridge:
     def _stop(self):
         self.state["active"] = False
         self.release()
-        # 松开发送失败时保留事件源，下次 pump 重试，不能假报已经松开。
+        # If sending the release fails, keep the event source and retry on the next pump; never falsely report it as released.
         if self.state["pressed"]:
             return
         if self._opened:
             try:
                 self.backend.close()
             except Exception as exc:
-                self.state["error"] = f"Fn 输入接口关闭失败：{exc}"
+                self.state["error"] = f"Failed to close the Fn input interface: {exc}"
             self._opened = False
 
     def close(self):
         self.connected = False
         self.online = None
-        # 退出后不再有 pump；为瞬时事件分配/发送失败提供有界的最后重试。
+        # There is no pump after exit; give transient event allocation/send failures a bounded final retry.
         for _ in range(3):
             self._stop()
             if not self.state["pressed"]:

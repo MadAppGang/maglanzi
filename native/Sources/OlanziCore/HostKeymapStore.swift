@@ -24,7 +24,7 @@ public final class HostKeymapStore: @unchecked Sendable {
         guard bytes.count <= HostKeymap.maximumJSONBytes else { throw HostKeymapError.tooLarge }
         lock.lock()
         defer { lock.unlock() }
-        // 损坏配置必须显式恢复，不能在后台用默认值悄悄覆盖。
+        // A corrupt configuration must be recovered explicitly, never silently overwritten with defaults in the background.
         _ = try read()
         let directory = url.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
@@ -47,7 +47,7 @@ public final class HostKeymapStore: @unchecked Sendable {
             }
         }
         guard Darwin.fsync(descriptor) == 0 else { throw posixError() }
-        // 同一目录内 rename 为原子替换；此前任何错误都保留旧配置。
+        // A rename within one directory is an atomic replace; any earlier error leaves the old configuration in place.
         guard Darwin.rename(temporary.path, url.path) == 0 else { throw posixError() }
     }
 
@@ -63,7 +63,7 @@ public final class HostKeymapStore: @unchecked Sendable {
         guard Darwin.fstat(descriptor, &info) == 0 else { throw posixError() }
         guard (info.st_mode & S_IFMT) == S_IFREG else {
             throw NSError(domain: NSCocoaErrorDomain, code: NSFileReadUnsupportedSchemeError,
-                          userInfo: [NSLocalizedDescriptionKey: "配置路径必须是普通文件。"])
+                          userInfo: [NSLocalizedDescriptionKey: "The profile path must be a regular file."])
         }
         guard info.st_size <= HostKeymap.maximumJSONBytes else { throw HostKeymapError.tooLarge }
         let bytes = try handle.read(upToCount: HostKeymap.maximumJSONBytes + 1) ?? Data()

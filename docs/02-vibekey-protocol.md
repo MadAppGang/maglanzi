@@ -1,7 +1,5 @@
 # 02 · Vibe Key Protocol and Terminal Tool (Phase 2)
 
-> 🌐 [中文](02-vibekey-protocol.zh.md)
-
 > For the Phase 1 conclusions, see [01-ulanzi-studio-scope.md](01-ulanzi-studio-scope.md).
 > This document records the protocol details and the tool that have been **measured working end to end**.
 >

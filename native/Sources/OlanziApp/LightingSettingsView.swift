@@ -8,10 +8,10 @@ struct LightingSettingsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
             HStack(alignment: .center) {
-                Text(model.l("灯效")).font(.title2.bold())
+                Text(model.l("Lighting")).font(.title2.bold())
                 Spacer()
                 if model.lightingBusy { ProgressView().controlSize(.small) }
-                Button(model.l("应用灯效")) { model.applyLighting() }
+                Button(model.l("Apply Lighting")) { model.applyLighting() }
                     .buttonStyle(OlanziButtonStyle(.primary)).disabled(!model.canApplyLighting)
             }
             modeSelector
@@ -27,7 +27,7 @@ struct LightingSettingsView: View {
                     Text(error).font(.callout).foregroundStyle(.orange)
                         .fixedSize(horizontal: false, vertical: true)
                     if model.lightingDraft == nil {
-                        Button(model.l("重试")) { model.readLighting() }
+                        Button(model.l("Retry")) { model.readLighting() }
                             .disabled(!model.online || model.lightingBusy)
                     }
                 }
@@ -39,7 +39,7 @@ struct LightingSettingsView: View {
 
     private var modeSelector: some View {
         HStack(spacing: 6) {
-            ForEach(Array(["全部关闭", "全部常亮", "工作模式"].enumerated()), id: \.offset) { index, title in
+            ForEach(Array(["All Off", "All On", "Work Mode"].enumerated()), id: \.offset) { index, title in
                 Button { model.editLighting { $0.mode = UInt8(index) } } label: {
                     Label(model.l(title), systemImage: ["lightbulb.slash", "lightbulb", "slider.horizontal.3"][index])
                         .font(.system(size: 13, weight: .medium))
@@ -76,7 +76,7 @@ struct LightingSettingsView: View {
             Rectangle().fill(selectedLight == index ? Palette.accent : Color.white.opacity(0.16))
                 .frame(width: 22, height: 1)
             Button { selectedLight = index } label: {
-                Text(model.l(index == 3 ? "旋钮指示灯" : "键 \(index + 1) 指示灯"))
+                Text(model.l(index == 3 ? "Knob Light" : "Key \(index + 1) Light"))
                     .font(.system(size: 12, weight: selectedLight == index ? .semibold : .regular))
                     .foregroundStyle(selectedLight == index ? Palette.accent : .secondary)
                     .padding(.vertical, 8).contentShape(Rectangle())
@@ -140,7 +140,7 @@ struct LightingSettingsView: View {
             }
             .contentShape(Rectangle())
         }.buttonStyle(.plain)
-            .accessibilityLabel(model.l(index == 3 ? "旋钮指示灯" : "键 \(index + 1) 指示灯"))
+            .accessibilityLabel(model.l(index == 3 ? "Knob Light" : "Key \(index + 1) Light"))
             .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
@@ -151,25 +151,25 @@ struct LightingSettingsView: View {
                     .font(.system(size: 23)).foregroundStyle(Palette.accent)
                     .frame(width: 46, height: 46).background(Palette.raised, in: RoundedRectangle(cornerRadius: 11))
                 VStack(alignment: .leading, spacing: 5) {
-                    Text(model.l(selectedLight == 3 ? "旋钮指示灯" : "键 \(selectedLight + 1) 指示灯")).font(.title3.weight(.semibold))
+                    Text(model.l(selectedLight == 3 ? "Knob Light" : "Key \(selectedLight + 1) Light")).font(.title3.weight(.semibold))
                 }
             }
             Divider()
             if let lighting = model.lighting, lighting.lights.indices.contains(selectedLight) {
                 if lighting.mode == 2 {
-                    Text(model.l("灯光效果")).font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
+                    Text(model.l("Light Effect")).font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
                     HStack(spacing: 8) {
-                        effectButton(0, title: "关闭", symbol: "lightbulb.slash", lighting: lighting)
-                        effectButton(1, title: "常亮", symbol: "lightbulb", lighting: lighting)
-                        if selectedLight == 0 { effectButton(2, title: "呼吸", symbol: "waveform", lighting: lighting) }
+                        effectButton(0, title: "Off", symbol: "lightbulb.slash", lighting: lighting)
+                        effectButton(1, title: "Always On", symbol: "lightbulb", lighting: lighting)
+                        if selectedLight == 0 { effectButton(2, title: "Breathing", symbol: "waveform", lighting: lighting) }
                     }.disabled(!model.canEditLighting)
                     if lighting.lights[selectedLight].type > (selectedLight == 0 ? 2 : 1) {
-                        Text(model.lf("保留设备值 %d", Int(lighting.lights[selectedLight].type)))
+                        Text(model.lf("Keep device value %d", Int(lighting.lights[selectedLight].type)))
                             .font(.callout).foregroundStyle(.secondary)
                     }
                 }
                 if lighting.mode == 1 {
-                    brightnessSlider(title: "全亮亮度", value: lighting.brightness) { value in
+                    brightnessSlider(title: "All On Brightness", value: lighting.brightness) { value in
                         model.editLighting { $0.brightness = value }
                     }
                 }
@@ -177,7 +177,7 @@ struct LightingSettingsView: View {
                     let light = lighting.lights[selectedLight]
                     if light.type == 1 || light.type == 2 {
                         let knob = selectedLight == 3 && light.type == 1
-                        brightnessSlider(title: "亮度", value: light.type == 1 ? light.alwaysOnBrightness : light.breatheBrightness,
+                        brightnessSlider(title: "Brightness", value: light.type == 1 ? light.alwaysOnBrightness : light.breatheBrightness,
                                          unknown: knob && !model.lightingKnobBrightnessKnown) { value in
                             if knob { model.editKnobBrightness(value) }
                             else {
@@ -186,14 +186,14 @@ struct LightingSettingsView: View {
                                     else { $0.lights[selectedLight].breatheBrightness = value }
                                 }
                             }
-                        }.help(knob ? model.l("设备不返回当前亮度，显示本次连接内已设置的值。") : "")
+                        }.help(knob ? model.l("The device does not report its current brightness. This shows the value set during this connection.") : "")
                     }
                 }
-                if lighting.mode > 2 { Text(model.lf("保留设备值 %d", Int(lighting.mode))).font(.callout) }
+                if lighting.mode > 2 { Text(model.lf("Keep device value %d", Int(lighting.mode))).font(.callout) }
 
             } else {
                 if !model.online {
-                    Text(model.l("连接并唤醒设备后可调节灯效。"))
+                    Text(model.l("Connect and wake the device to adjust lighting."))
                         .font(.body).foregroundStyle(.secondary)
                 }
             }
@@ -208,7 +208,7 @@ struct LightingSettingsView: View {
             HStack {
                 Text(model.l(title)).font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
                 Spacer()
-                Text(unknown ? "—" : value > 20 ? model.lf("保留设备值 %d", Int(value)) : "\(value) / 20")
+                Text(unknown ? "—" : value > 20 ? model.lf("Keep device value %d", Int(value)) : "\(value) / 20")
                     .font(.system(size: 12, weight: .medium).monospacedDigit())
             }
             Slider(value: Binding(get: { unknown ? 0 : Double(min(value, 20)) }, set: { change(UInt8($0.rounded())) }), in: 0...20, step: 1)

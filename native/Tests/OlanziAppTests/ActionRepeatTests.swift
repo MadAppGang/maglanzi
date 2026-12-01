@@ -5,7 +5,7 @@ import OlanziCore
 @MainActor
 final class ActionRepeatTests: XCTestCase {
     private func model(keymap: HostKeymap = .defaultKeymap) -> AppModel {
-        let model = AppModel(demo: true, language: .simplifiedChinese)
+        let model = AppModel(demo: true)
         var snapshot = DeviceSnapshot()
         snapshot.demo = true
         snapshot.hostKeymap = keymap
@@ -36,16 +36,16 @@ final class ActionRepeatTests: XCTestCase {
             XCTAssertEqual(model.actionTapCount(gesture: gesture), count)
         }
         model.gesture = .press
-        XCTAssertEqual(model.actionBehaviorLabel(), "连按 3 次")
+        XCTAssertEqual(model.actionBehaviorLabel(), "Tap 3 times")
         XCTAssertTrue(model.actionBehaviorHelp.contains("3"))
-        XCTAssertEqual(model.availableActionBehaviors, [.hold, .tap, .burst])
+        XCTAssertEqual(model.availableActionBehaviors, [.hold, .tap, .burst, .repeatWhileHeld])
         model.gesture = .doublePress
-        XCTAssertEqual(model.availableActionBehaviors, [.tap, .burst])
+        XCTAssertEqual(model.availableActionBehaviors, [.tap, .burst, .repeatWhileHeld])
         let beforeInvalid = model.draft
         XCTAssertFalse(model.setActionBehavior(.hold))
         XCTAssertEqual(model.draft, beforeInvalid)
         model.gesture = .longPress
-        XCTAssertEqual(model.availableActionBehaviors, [.hold, .tap, .burst])
+        XCTAssertEqual(model.availableActionBehaviors, [.hold, .tap, .burst, .repeatWhileHeld])
     }
 
     func testRepeatEditsAreIsolatedByControlAndLayer() async throws {

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""比较空闲、Hooks 查询与官方心跳；只打开厂商接口，不写配置或记录唯一标识。"""
+"""Compare idle, Hooks queries and the official heartbeat; opens only the vendor interface and never writes configuration or records unique identifiers."""
 
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ class Capture:
         self.errors = []
 
     def on_report(self, context, result, sender, report_type, report_id, report, length):
-        # ctypes 回调必须自行收集异常，不能静默丢失测量结果。
+        # A ctypes callback must collect its own exceptions; measurement results must never be lost silently.
         try:
             if result:
                 self.errors.append(f"report error 0x{result & 0xffffffff:08x}")
@@ -57,14 +57,14 @@ class Capture:
 def open_vendor(capture):
     matching = v.iok.IOServiceMatching(b"IOHIDDevice")
     if not matching:
-        raise RuntimeError("无法创建设备匹配条件")
+        raise RuntimeError("Could not create the device matching dictionary")
     v.cf.CFDictionarySetValue(matching, v.cfstr("VendorID"), v.cfnum(v.VIBE_VID))
     v.cf.CFDictionarySetValue(matching, v.cfstr("ProductID"), v.cfnum(v.VIBE_PID))
     v.cf.CFDictionarySetValue(matching, v.cfstr("PrimaryUsagePage"), v.cfnum(v.VENDOR_USAGE_PAGE))
     iterator = ctypes.c_uint32()
     rc = v.iok.IOServiceGetMatchingServices(0, matching, ctypes.byref(iterator))
     if rc:
-        raise RuntimeError(f"枚举失败 0x{rc & 0xffffffff:08x}")
+        raise RuntimeError(f"Enumeration failed 0x{rc & 0xffffffff:08x}")
     handles = []
     try:
         service = v.iok.IOIteratorNext(iterator)
@@ -74,7 +74,7 @@ def open_vendor(capture):
                 if isinstance(handle, dict):
                     handles.append(handle)
                 else:
-                    raise RuntimeError(f"厂商接口打开失败 0x{handle & 0xffffffff:08x}")
+                    raise RuntimeError(f"Failed to open the vendor interface 0x{handle & 0xffffffff:08x}")
             finally:
                 v.iok.IOObjectRelease(service)
             service = v.iok.IOIteratorNext(iterator)
@@ -85,7 +85,7 @@ def open_vendor(capture):
         v.iok.IOObjectRelease(iterator)
     if len(handles) != 1:
         v.close_all(handles)
-        raise RuntimeError(f"需要恰好一个厂商接口，实际 {len(handles)}")
+        raise RuntimeError(f"Expected exactly one vendor interface, found {len(handles)}")
     return handles
 
 
@@ -98,7 +98,7 @@ def pump(seconds):
 def query_status(handles, capture):
     start = len(capture.status)
     if not v.send_frame(handles, STATUS):
-        raise RuntimeError("在线状态查询发送失败")
+        raise RuntimeError("Failed to send the online-state query")
     pump(1)
     return capture.status[start:]
 
@@ -111,27 +111,27 @@ def read_keys(handles, capture):
     capture.keyconfigs.clear()
     for index in range(6):
         if not v.send_frame(handles, bytes.fromhex("01 06 50 01") + bytes([index])):
-            raise RuntimeError("按键配置查询发送失败")
+            raise RuntimeError("Failed to send the key configuration query")
         pump(0.4)
     pump(1)
     if len(capture.keyconfigs) != 6:
-        raise RuntimeError("未收齐六个控件配置，无法确认配置一致")
+        raise RuntimeError("Did not receive all six control configurations; cannot confirm the configuration is unchanged")
     return dict(capture.keyconfigs)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--seconds", type=float, default=60, help="每个比较阶段的秒数，默认 60")
-    parser.add_argument("--mode", choices=("hooks", "studio"), default="hooks", help="Hooks 查询或官方单向心跳")
-    parser.add_argument("--interval", type=float, help="间隔秒数；Hooks 默认 2，Studio 默认 1")
-    parser.add_argument("--skip-idle", action="store_true", help="跳过零请求空闲阶段，只测指定模式")
-    parser.add_argument("--check-keys", action="store_true", help="测试前后只读比较六个控件配置；查询可能影响初始唤醒状态")
+    parser.add_argument("--seconds", type=float, default=60, help="seconds per comparison phase, default 60")
+    parser.add_argument("--mode", choices=("hooks", "studio"), default="hooks", help="Hooks query or the official one-way heartbeat")
+    parser.add_argument("--interval", type=float, help="interval in seconds; Hooks defaults to 2, Studio to 1")
+    parser.add_argument("--skip-idle", action="store_true", help="skip the zero-request idle phase and test only the chosen mode")
+    parser.add_argument("--check-keys", action="store_true", help="read-only comparison of the six control configurations before and after; the queries may affect the initial wake state")
     args = parser.parse_args()
     if args.interval is None:
         args.interval = 1 if args.mode == "studio" else 2
     if (not math.isfinite(args.seconds) or not math.isfinite(args.interval)
             or not 1 <= args.seconds <= 86400 or not 0.5 <= args.interval <= 60):
-        parser.error("时长必须为 1–86400 秒，间隔必须为 0.5–60 秒，且均为有限数值")
+        parser.error("seconds must be 1–86400 and interval 0.5–60, both finite")
     capture = Capture()
     handles = []
     try:
@@ -139,11 +139,11 @@ def main():
         baseline = query_status(handles, capture)
         emit("baseline", replies=baseline)
         if not baseline or baseline[-1]["status"] != 1:
-            emit("inconclusive", reason="起始状态非已确认在线，无法执行保持唤醒对照", errors=capture.errors)
+            emit("inconclusive", reason="the starting state is not confirmed online, so the keep-awake comparison cannot run", errors=capture.errors)
             return 2
         keys_before = read_keys(handles, capture) if args.check_keys else None
         if keys_before is not None:
-            emit("keys_before", controls=keys_before, caveat="只读查询可能影响初始唤醒状态")
+            emit("keys_before", controls=keys_before, caveat="read-only queries may affect the initial wake state")
         phases = ([] if args.skip_idle else ["idle"]) + [args.mode]
         for mode in phases:
             start = time.monotonic()
@@ -156,7 +156,7 @@ def main():
                 if mode != "idle" and time.monotonic() >= next_send:
                     frame = STUDIO_HEARTBEAT if mode == "studio" else v.KEEPALIVE
                     if not v.send_frame(handles, frame):
-                        raise RuntimeError("测试帧发送失败")
+                        raise RuntimeError("Failed to send the test frame")
                     count += 1
                     next_send = time.monotonic() + args.interval
                 pump(min(0.1, max(0, args.seconds - (time.monotonic() - start))))
@@ -167,14 +167,14 @@ def main():
                  notifications=capture.notifications - notifications_before, replies=after,
                  errors=capture.errors)
             if not after or after[-1]["status"] != 1:
-                emit("inconclusive", reason="阶段结束未确认在线；继续轮询不能构成相同起点的唤醒对照")
+                emit("inconclusive", reason="online state not confirmed at the end of the phase; continuing would not give a comparison from the same starting point")
                 return 2
         if keys_before is not None:
             keys_after = read_keys(handles, capture)
             emit("keys_after", controls=keys_after, unchanged=keys_before == keys_after)
             if keys_before != keys_after:
-                raise RuntimeError("前后配置不一致；本工具没有发送任何配置写入")
-        emit("complete", conclusion="所测窗口结束均在线；不能据此证明或否定更长时间的休眠与保活因果关系",
+                raise RuntimeError("Configuration differs before and after; this tool sent no configuration writes")
+        emit("complete", conclusion="online at the end of every measured window; this neither proves nor rules out a causal link between keepalive and sleep over longer periods",
              errors=capture.errors)
         return 1 if capture.errors else 0
     except Exception as exc:

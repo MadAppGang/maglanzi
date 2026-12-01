@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""在本机启动 Olanzi 轻量设备工作台，无第三方依赖。"""
+"""Starts the lightweight local Olanzi device workbench, with no third-party dependencies."""
 from __future__ import annotations
 
 import argparse
@@ -57,7 +57,7 @@ class OlanziHandler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if not self._valid_host():
-            self._send(403, {"error": "只允许通过本机地址访问。"})
+            self._send(403, {"error": "Access is only allowed from the local address."})
             return
         path = self.path.split("?", 1)[0]
         if path == "/api/state":
@@ -66,70 +66,70 @@ class OlanziHandler(BaseHTTPRequestHandler):
         elif path in STATIC_FILES:
             file = self.server.web_root / STATIC_FILES[path]
             if not file.is_file():
-                self._send(404, {"error": "文件不存在。"})
+                self._send(404, {"error": "File not found."})
                 return
             mime = mimetypes.guess_type(file.name)[0] or "application/octet-stream"
             self._send(200, file.read_bytes(), mime + "; charset=utf-8")
         else:
-            self._send(404, {"error": "路径不存在。"})
+            self._send(404, {"error": "Path not found."})
 
     def do_POST(self):
         if (not self._valid_host()
                 or len(self.headers.get_all("Origin", [])) != 1
                 or self.headers.get("Origin") != f"http://{self.headers.get('Host')}"
                 or self.headers.get("Sec-Fetch-Site") == "cross-site"):
-            self._send(403, {"error": "拒绝跨站请求，请从本机配置页面操作。"})
+            self._send(403, {"error": "Cross-site request rejected; use the local configuration page."})
             return
         if self.headers.get_content_type() != "application/json":
-            self._send(415, {"error": "请求必须使用 application/json。"})
+            self._send(415, {"error": "Requests must use application/json."})
             return
         if self.headers.get("Transfer-Encoding") or len(self.headers.get_all("Content-Length", [])) != 1:
-            self._send(400, {"error": "无效的请求长度。"})
+            self._send(400, {"error": "Invalid request length."})
             return
         try:
             length = int(self.headers.get("Content-Length", "-1"))
         except ValueError:
             length = -1
         if not 0 <= length <= MAX_BODY:
-            self._send(413, {"error": "请求体过大或长度无效。"})
+            self._send(413, {"error": "Request body is too large or its length is invalid."})
             return
         try:
             payload = json.loads(self.rfile.read(length))
         except (ValueError, UnicodeDecodeError):
-            self._send(400, {"error": "无效的 JSON 请求。"})
+            self._send(400, {"error": "Invalid JSON request."})
             return
         actions = {"/api/connect": "connect", "/api/disconnect": "disconnect",
                    "/api/refresh": "refresh", "/api/apply": "apply",
                    "/api/fn": "configure_fn", "/api/fn/permissions": "fn_permissions"}
         action = actions.get(self.path)
         if not action:
-            self._send(404, {"error": "路径不存在。"})
+            self._send(404, {"error": "Path not found."})
             return
         if action not in ("apply", "configure_fn") and payload != {}:
-            self._send(400, {"error": "此操作仅接受空 JSON 对象。"})
+            self._send(400, {"error": "This operation only accepts an empty JSON object."})
             return
         status, result = self.server.worker.call(action, payload)
         self._send(status, result)
 
     def do_OPTIONS(self):
-        self._send(403, {"error": "不允许跨站访问。"})
+        self._send(403, {"error": "Cross-site access is not allowed."})
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Olanzi · 本地轻量设备工作台")
-    parser.add_argument("mode", nargs="?", choices=("daemon",), help="手动管理后台服务")
+    parser = argparse.ArgumentParser(description="Olanzi · lightweight local device workbench")
+    parser.add_argument("mode", nargs="?", choices=("daemon",), help="manage the background service manually")
     parser.add_argument("action", nargs="?", choices=("start", "stop", "status"))
-    parser.add_argument("--port", type=int, default=8765, help="本机 HTTP 端口（默认 8765）")
-    parser.add_argument("--no-browser", action="store_true", help="不自动打开浏览器")
-    parser.add_argument("--demo", action="store_true", help="使用独立演示设备，不访问硬件")
+    parser.add_argument("--port", type=int, default=8765, help="local HTTP port (default 8765)")
+    parser.add_argument("--no-browser", action="store_true", help="do not open the browser automatically")
+    parser.add_argument("--demo", action="store_true", help="use a standalone demo device without accessing hardware")
     parser.add_argument("--daemon-token", help=argparse.SUPPRESS)
     parser.add_argument("--daemon-ready-fd", type=int, help=argparse.SUPPRESS)
     args = parser.parse_args()
     if not 1 <= args.port <= 65535:
-        parser.error("端口必须在 1–65535 之间")
+        parser.error("port must be between 1 and 65535")
     if args.mode == "daemon":
         if not args.action:
-            parser.error("daemon 后需要 start、stop 或 status")
+            parser.error("daemon requires start, stop or status")
         from olanzi_daemon import run_daemon
         raise SystemExit(run_daemon(args.action, port=args.port, demo=args.demo))
     settings = LocalSettings(persistent=not args.demo)
@@ -140,10 +140,10 @@ def main():
         server = OlanziServer(("127.0.0.1", args.port), worker)
     except OSError as exc:
         worker.close()
-        parser.exit(1, f"无法启动本地服务：{exc}\n")
+        parser.exit(1, f"Cannot start the local service: {exc}\n")
     url = f"http://127.0.0.1:{server.server_port}"
-    print(f"Olanzi 已启动：{url}" + ("（演示模式，不访问硬件）" if args.demo else ""), flush=True)
-    print("按 Ctrl-C 停止。", flush=True)
+    print(f"Olanzi started: {url}" + (" (demo mode, no hardware access)" if args.demo else ""), flush=True)
+    print("Press Ctrl-C to stop.", flush=True)
     if args.daemon_ready_fd is not None:
         from olanzi_daemon import notify_ready
         notify_ready(args.daemon_ready_fd)

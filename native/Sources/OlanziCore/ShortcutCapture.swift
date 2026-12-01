@@ -9,20 +9,20 @@ public enum ShortcutCaptureError: LocalizedError, Equatable {
     public var errorDescription: String? {
         switch self {
         case .modifierOnly:
-            return "请同时按下一个普通按键；Fn 和单独修饰键请从键盘列表中选择。"
+            return "Press a regular key as well. Select Fn or a standalone modifier from the keyboard list."
         case .unsupportedKey:
-            return "此按键暂不支持录制，请从键盘列表中选择。"
+            return "Recording this key is not supported yet. Select it from the keyboard list."
         case .capsLockUnsupported:
-            return "Caps Lock 暂不支持录制，请选择其他按键。"
+            return "Caps Lock recording is not supported yet. Choose another key."
         }
     }
 }
 
-/// 一次重叠按住区间形成一个组合；全部松开后封存，不把后续文本串成宏。
+/// One overlapping hold span forms one combination; it is sealed once everything is released, so later typing does not chain into a macro.
 public struct ShortcutRecordingSession {
     public private(set) var isComplete = false
-    /// 只暴露本次录制已观测到且尚未松开的键，供调用者补查漏失的松开事件。
-    /// Fn 必须先有明确的 keyCode 63 事件，不能从普通键的 function 标记推断。
+    /// Exposes only keys seen in this recording and not yet released, so the caller can recover missed release events.
+    /// Fn needs an explicit keyCode 63 event first; it cannot be inferred from a normal key's function flag.
     public var heldKeyCodes: Set<UInt16> {
         fnHeld ? heldKeys.union([63]) : heldKeys
     }
@@ -52,7 +52,7 @@ public struct ShortcutRecordingSession {
     }
 
     public mutating func receiveKeyUp(keyCode: UInt16, flags: UInt64) throws {
-        // 开始监听前已经按住的键可能只有 up，不能由它凭空创建录制内容。
+        // A key already held before listening started may only produce an up, which must not create recording content.
         guard !isComplete, heldKeys.contains(keyCode) else { return }
         var next = self
         next.heldKeys.remove(keyCode)
@@ -64,8 +64,8 @@ public struct ShortcutRecordingSession {
         guard !isComplete else { return }
         if keyCode == 57 { throw ShortcutCaptureError.capsLockUnsupported }
         var next = self
-        // 聚合或合成的 flagsChanged 可能没有标准修饰键码；四种修饰状态直接来自 flags。
-        // 仅明确的 Fn 键码更新 Fn，不把其它键码推断成普通键或拒绝整个录制。
+        // Aggregated or synthesized flagsChanged may lack a standard modifier key code; the four modifier states come straight from flags.
+        // Only an explicit Fn key code updates Fn; other key codes are not inferred as normal keys and do not reject the whole recording.
         next.updateModifiers(flags)
         if keyCode == 63 {
             next.fnHeld = flags & CGEventFlags.maskSecondaryFn.rawValue != 0
@@ -74,8 +74,8 @@ public struct ShortcutRecordingSession {
         try accept(next)
     }
 
-    /// 只补记已观测按键的松开，不从轮询状态录入新键或修饰键。
-    /// 调用者应先排空近期事件，并留出短暂宽限，避免物理状态领先待处理事件。
+    /// Records only the release of keys already seen; never adds new keys or modifier keys from polled state.
+    /// The caller should drain recent events first and allow a short grace period, so physical state does not run ahead of pending events.
     public mutating func reconcileReleasedKeys(pressedKeyCodes: Set<UInt16>, flags: UInt64) throws {
         guard !isComplete else { return }
         var next = self
@@ -98,17 +98,17 @@ public struct ShortcutRecordingSession {
     }
 
     private mutating func accept(_ next: Self) throws {
-        // 先整体校验再提交；不支持的键或第 25 项不会污染此前的有效候选值。
+        // Validate everything before committing; an unsupported key or a 25th entry cannot taint the earlier valid candidates.
         try MacKeyEmitter.validate(entries: next.candidate)
         self = next
         if !candidate.isEmpty, heldKeys.isEmpty, heldModifiers.isEmpty, !fnHeld { isComplete = true }
     }
 }
 
-/// 只解析调用者提供的单次键盘事件，不监听键盘、不发送事件，也不更改配置。
+/// Parses only single keyboard events the caller provides; never listens to the keyboard, sends events or changes configuration.
 public enum ShortcutCapture {
-    /// 规范顺序为 Control、Option、Shift、Command、主键；左右修饰键统一保存为左侧。
-    /// function 位也用于 F 键和导航键的类别标记，因此不能将其直接录成物理 Fn。
+    /// Canonical order is Control, Option, Shift, Command, main key; left/right modifier keys are stored as left.
+    /// The function bit also marks F keys and navigation keys, so it cannot be recorded as the physical Fn.
     public static func entries(keyCode: UInt16, flags: UInt64) throws -> [KeyEntry] {
         guard !modifierVirtualKeys.contains(keyCode) else { throw ShortcutCaptureError.modifierOnly }
         guard let primary = primaryUsage[keyCode] else { throw ShortcutCaptureError.unsupportedKey(keyCode) }
@@ -123,18 +123,18 @@ public enum ShortcutCapture {
         return entries
     }
 
-    // Caps Lock 和 Fn 由已有选择器分配；仅按这些键不构成录制的快捷键。
+    // Caps Lock and Fn are assigned by their own pickers; pressing only those keys does not make a recorded shortcut.
     private static let modifierVirtualKeys: Set<UInt16> = [54, 55, 56, 57, 58, 59, 60, 61, 62, 63]
 
     private static let primaryUsage: [UInt16: UInt8] = {
         var result: [UInt16: UInt8] = [:]
-        // 先录 F 系列，保证同虚拟键的 Print Screen / Scroll Lock / Pause 不抢占 F13–F15。
+        // Record the F series first, so Print Screen / Scroll Lock / Pause sharing a virtual key do not take over F13–F15.
         let candidates = Array(0x3A...0x45) + Array(0x68...0x6F) + Array(0x04...0x65)
         for candidate in candidates {
             let usage = UInt8(candidate)
             guard let key = MacKeyEmitter.virtualKey(for: usage),
                   !modifierVirtualKeys.contains(key), result[key] == nil else { continue }
-            // 其余同码按 usage 顺序取首项，例如反斜杠 0x31 优先于 Non-US # 0x32。
+            // For other shared codes, take the first by usage order; for example backslash 0x31 wins over Non-US # 0x32.
             result[key] = usage
         }
         return result

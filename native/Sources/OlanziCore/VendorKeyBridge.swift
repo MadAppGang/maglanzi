@@ -2,12 +2,18 @@ import CoreGraphics
 import Foundation
 import OSLog
 
-/// 厂商物理控件先识别手势，再执行本机配置；运行时从不读取界面草稿。
+/// Vendor physical controls are recognized as gestures first, then run the local configuration; the runtime never reads UI drafts.
 final class VendorKeyBridge {
-    private(set) var status = FnStatus()
+    private var base = FnStatus()
+    var status: FnStatus {
+        var value = base
+        value.activeLayers = base.active ? router.activeLayers : []
+        return value
+    }
     private var configuration: HostKeymap?
     private var router = GestureRouter()
     private let actions: HostActionRunner
+    private let sessions: ActionSessionEngine
     private var held: [Int: [KeyEntry]] = [:]
     private var pendingReleases = Set<Int>()
     private var connected = false
@@ -21,11 +27,12 @@ final class VendorKeyBridge {
     private let now: () -> TimeInterval
     private let log = Logger(subsystem: "com.mrcroxx.olanzi", category: "device-input")
 
-    convenience init() {
+    convenience init(environment: ActionEnvironment = ActionEnvironment()) {
         let access = NativeFnBackend()
         let emitter = MacKeyEmitter()
         self.init(permissions: { access.permissions() }, request: { access.requestPermissions() },
                   prepare: { try emitter.prepareFnMonitoring() },
+                  environment: environment,
                   emit: { try emitter.emit(entries: $0, pressed: $1, heldModifiers: $2) })
     }
 
@@ -34,8 +41,10 @@ final class VendorKeyBridge {
          prepare: @escaping () throws -> Void = {},
          now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
          launcher: ApplicationLauncher = .native,
+         environment: ActionEnvironment = ActionEnvironment(),
          emit: @escaping ([KeyEntry], Bool, CGEventFlags) throws -> Void) {
         self.actions = HostActionRunner(launcher: launcher)
+        self.sessions = ActionSessionEngine(launcher: launcher, environment: environment)
         self.permissions = permissions
         self.request = request
         self.prepare = prepare
@@ -43,20 +52,45 @@ final class VendorKeyBridge {
         self.emit = emit
     }
 
-    func synchronize(configuration: HostKeymap?, connected: Bool, online: Bool?) {
-        if self.configuration != configuration {
+    /// Controls are ignored; whatever runs stops, and the device stays connected and online.
+    var paused = false {
+        didSet {
+            guard paused, !oldValue else { return }
             actions.cancel()
-            _ = router.configure(configuration)
+            cancelSessions()
+            _ = router.cancel(quarantine: true)
             releaseAll()
-            self.configuration = configuration
         }
+    }
+    /// Another app's actions wait until nothing is held or running, so that switching apps never cuts an action off.
+    private var waiting: HostKeymap?
+    private var isIdle: Bool { held.isEmpty && pendingReleases.isEmpty && sessions.isIdle && actions.isIdle && router.isIdle }
+    /// The actions in effect; a newer set may be waiting.
+    var activeConfiguration: HostKeymap? { configuration }
+
+    /// A saved change applies at once; another app's actions (`waitForIdle`) wait for an idle moment.
+    func synchronize(configuration: HostKeymap?, connected: Bool, online: Bool?, waitForIdle: Bool = false) {
+        if self.configuration == configuration {
+            waiting = nil
+        } else if waitForIdle, let configuration, self.configuration != nil, !isIdle {
+            waiting = configuration
+        } else { switchConfiguration(configuration) }
         self.connected = connected
         self.online = online
-        status.enabled = configuration != nil
+        base.enabled = configuration != nil
         pump()
     }
 
-    /// 仅保留给旧工具和协议回归；新服务只传已持久化的本机配置。
+    private func switchConfiguration(_ configuration: HostKeymap?) {
+        waiting = nil
+        actions.cancel()
+        cancelSessions()
+        _ = router.configure(configuration)
+        releaseAll()
+        self.configuration = configuration
+    }
+
+    /// Kept only for old tools and protocol regressions; the new service passes only the saved local configuration.
     func synchronize(bindings: [KeyBinding], connected: Bool, online: Bool?) {
         let configuration = bindings.isEmpty ? nil : HostKeymap(controls: bindings.map {
             ControlActionMap(index: $0.index, press: $0.entries)
@@ -71,45 +105,50 @@ final class VendorKeyBridge {
         if now() >= nextCheck {
             nextCheck = now() + 2
             let access = permissions()
-            status.inputPermission = access.input
-            status.accessibilityPermission = access.accessibility
+            base.inputPermission = access.input
+            base.accessibilityPermission = access.accessibility
         }
         retryReleases()
-        let ready = status.enabled && connected && online == true
-        let granted = status.missingPermissions.isEmpty
-        status.active = ready && granted && pendingReleases.isEmpty
+        if let waiting, isIdle { switchConfiguration(waiting) }
+        let ready = base.enabled && connected && online == true
+        let granted = base.missingPermissions.isEmpty
+        base.active = ready && granted && pendingReleases.isEmpty
         var preparationError: String?
-        if status.active {
+        if base.active {
             do { try prepare() }
             catch {
-                status.active = false
+                base.active = false
                 preparationError = error.localizedDescription
             }
         }
-        if !status.active {
+        if !base.active {
             actions.cancel()
+            cancelSessions()
             _ = router.cancel(quarantine: connected)
             releaseAll()
+            // After the device goes offline, cleanup actions still run, but no more keys are sent.
+            pumpSessions(keyboard: false)
         } else {
             process(router.advance(to: now()))
             pumpActions()
         }
-        // 权限提示独立于设备和配置状态，初始化失败时也必须让用户看到授权入口。
+        // The permission prompt is independent of device and configuration state; the user must see how to grant access even when setup fails.
         if !granted {
-            status.error = "权限不足：按键转换需要" + status.missingPermissions.map(\.title).joined(separator: "与") + "权限，心跳已暂停。"
+            base.error = "Missing permission: key translation needs " + base.missingPermissions.map(\.title).joined(separator: " and ") + " permission. The heartbeat is paused."
         } else {
-            status.error = preparationError ?? fault
+            base.error = preparationError ?? fault
         }
         updatePressed()
     }
 
     func receive(_ event: VendorKeyEvent) {
         pump()
-        guard status.active else { router.observeWhileSuspended(event); return }
-        log.debug("AU05 厂商按键：控件=\(event.index)，按下=\(event.pressed)")
+        guard base.active, !paused else { router.observeWhileSuspended(event); return }
+        log.debug("AU05 vendor key: control=\(event.index), pressed=\(event.pressed)")
+        router.toggled = sessions.toggled
         process(router.receive(event, at: now()))
         pumpActions()
-        status.error = fault
+        base.error = fault
         updatePressed()
     }
 
@@ -119,6 +158,11 @@ final class VendorKeyBridge {
         for transition in transitions {
             do {
                 switch transition {
+                case .sessionBegin(let index, let id, let plan):
+                    sessions.begin(index: index, id: id, plan: plan)
+                    completed = true
+                case .sessionEnd(let index, let id):
+                    sessions.end(index: index, id: id)
                 case .execute(let index, let action):
                     try actions.enqueue(index: index, action: action)
                     completed = true
@@ -134,10 +178,11 @@ final class VendorKeyBridge {
             } catch {
                 failed = true
                 fault = error.localizedDescription
-                // 任意边沿失败即取消该控件的后续连按，补 up 仍走现有释放重试机制。
-                // 不能因此释放另一个控件仍持有的共享键。
+                // Any edge failure cancels that control's pending repeats; the missing up still goes through the existing release retry.
+                // This must not release shared keys another control still holds.
                 switch transition {
-                case .begin(let index, _), .end(let index), .execute(let index, _): router.cancel(index: index)
+                case .begin(let index, _), .end(let index), .execute(let index, _),
+                     .sessionBegin(let index, _, _), .sessionEnd(let index, _): router.cancel(index: index)
                 }
             }
         }
@@ -147,7 +192,8 @@ final class VendorKeyBridge {
     private func pumpActions() {
         guard pendingReleases.isEmpty else {
             actions.cancel()
-            // 其它控件释放失败也会取消宏；同时释放宏所有权，不能遗留已按下的键。
+            cancelSessions()
+            // A release failure on another control also cancels the macro; release macro ownership too, so no pressed key is left behind.
             do { try release(index: HostActionRunner.keyboardOwner) }
             catch { fault = error.localizedDescription }
             return
@@ -156,7 +202,21 @@ final class VendorKeyBridge {
             try actions.pump(at: now(), press: { try self.press(index: HostActionRunner.keyboardOwner, entries: $0) },
                              release: { try self.release(index: HostActionRunner.keyboardOwner) })
         } catch { fault = error.localizedDescription }
+        pumpSessions(keyboard: true)
     }
+
+    private func sessionContext(keyboard: Bool) -> ActionContext {
+        ActionContext(now: now(), press: { [self] owner, entries in
+            guard keyboard else { throw HostActionError.keyboardUnavailable }
+            try press(index: owner, entries: entries)
+        }, release: { [self] owner in try release(index: owner) })
+    }
+
+    private func pumpSessions(keyboard: Bool) {
+        if let error = sessions.pump(sessionContext(keyboard: keyboard)) { fault = error.localizedDescription }
+    }
+
+    private func cancelSessions() { sessions.cancelAll(sessionContext(keyboard: false)) }
 
     private func press(index: Int, entries: [KeyEntry]) throws {
         guard held[index] == nil else { return }
@@ -165,11 +225,11 @@ final class VendorKeyBridge {
         for entry in entries where !unique.contains(where: { Self.sameKey($0, entry) }) { unique.append(entry) }
         let others = held.values.flatMap { $0 }
         let fresh = unique.filter { entry in !others.contains { Self.sameKey($0, entry) } }
-        // 即使发布器在部分提交后失败，也保留所有权并补 up，不能遗失已经按下的键。
+        // Even if the publisher fails after a partial commit, keep ownership and send the up, so no pressed key is lost.
         held[index] = unique
         do {
             try emit(fresh, true, MacKeyEmitter.modifierFlags(for: others))
-            status.events += 1
+            base.events += 1
         } catch {
             try? release(index: index)
             throw error
@@ -188,7 +248,7 @@ final class VendorKeyBridge {
         }
         pendingReleases.remove(index)
         held.removeValue(forKey: index)
-        status.events += 1
+        base.events += 1
     }
 
     private func retryReleases() {
@@ -208,7 +268,7 @@ final class VendorKeyBridge {
     }
 
     private func updatePressed() {
-        status.pressed = held.values.flatMap { $0 }.contains { $0.type == 2 && $0.code == 1 }
+        base.pressed = held.values.flatMap { $0 }.contains { $0.type == 2 && $0.code == 1 }
     }
 
     private static func sameKey(_ lhs: KeyEntry, _ rhs: KeyEntry) -> Bool {
@@ -219,12 +279,15 @@ final class VendorKeyBridge {
     }
 
     func close() {
-        status.active = false
+        base.active = false
         actions.cancel()
+        cancelSessions()
         _ = router.cancel(quarantine: false)
+        // Start cleanup commands before exiting; child processes finish on their own and do not block exit.
+        pumpSessions(keyboard: false)
         for _ in 0..<3 where !held.isEmpty { releaseAll() }
         updatePressed()
-        status.error = fault
-        if !held.isEmpty { log.error("退出时仍有动作未释放：\(self.fault ?? "未知错误", privacy: .public)") }
+        base.error = fault
+        if !held.isEmpty { log.error("Actions still unreleased at exit: \(self.fault ?? "unknown error", privacy: .public)") }
     }
 }

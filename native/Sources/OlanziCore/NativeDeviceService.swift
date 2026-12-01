@@ -1,6 +1,6 @@
 import Foundation
 
-/// 窗口只提交任务；设备与 Fn 桥始终在独立线程及其 CFRunLoop 中运行。
+/// The window only submits tasks; the device and Fn bridge always run on a separate thread and its CFRunLoop.
 public final class NativeDeviceService: @unchecked Sendable {
     private enum Job {
         case connect, disconnect, refresh, apply([KeyChange], [KeyBinding])
@@ -8,6 +8,7 @@ public final class NativeDeviceService: @unchecked Sendable {
         case permissions, checkPermissions
         case heartbeatIdleTimeout(TimeInterval?), resumeHeartbeat
         case applyHostKeymap(HostKeymap, UUID)
+        case applyAppProfiles([AppProfile], UUID), frontmost(String?), pause(Bool)
         case suspendForSleep(Date), resumeAfterWake(UInt64)
         case stop(Date, @Sendable () -> Void)
     }
@@ -17,7 +18,7 @@ public final class NativeDeviceService: @unchecked Sendable {
     private var stopping = false
     private var finished = false
     private var stopCallbacks: [@Sendable () -> Void] = []
-    // 以下两个字段由 condition 保护，通知到来时立即阻止忙碌查询里的输入回调。
+    // These two fields are guarded by condition, so a notification immediately blocks input callbacks inside a busy query.
     private var inputSuspended = false
     private var sleepGeneration: UInt64 = 0
     private let demo: Bool
@@ -26,6 +27,11 @@ public final class NativeDeviceService: @unchecked Sendable {
     private let bridgeFactory: () -> VendorKeyBridge
     private let loadHostKeymap: () throws -> HostKeymap?
     private let saveHostKeymap: (HostKeymap) throws -> Void
+    private let profileStore: AppProfileStore?
+    private var synchronizedKeymap: HostKeymap?
+    private var synchronizedProfiles: [AppProfile] = []
+    /// The profile file could not be read, so it is never overwritten.
+    private var profilesUnreadable = false
     private let batteryClock: () -> TimeInterval
     private let idleClock: () -> TimeInterval
     private var heartbeatIdleTimer = HeartbeatIdleTimer()
@@ -42,7 +48,7 @@ public final class NativeDeviceService: @unchecked Sendable {
     private enum ConfigurationState { case notLoaded, missing, ready, invalidFile }
     private var configurationState = ConfigurationState.notLoaded
     private var hostConfigurationError: String?
-    // 以下成员仅由工作线程读写。
+    // The following members are read and written only by the worker thread.
     private var state = DeviceSnapshot()
     private var lastPublished: DeviceSnapshot?
     private var transport: DeviceTransport?
@@ -62,11 +68,13 @@ public final class NativeDeviceService: @unchecked Sendable {
     private var nextUsageSave: TimeInterval = 0
 
     public convenience init(demo: Bool = false, heartbeatIdleTimeout: TimeInterval? = nil,
+                            environment: ActionEnvironment = ActionEnvironment(),
                             onChange: @escaping @Sendable (DeviceSnapshot) -> Void) {
         self.init(demo: demo, transportFactory: {
             if demo { return DemoHIDTransport() }
             return MacHIDTransport()
-        }, heartbeatIdleTimeout: heartbeatIdleTimeout, wakeMonitorFactory: { demo ? nil : MacDeviceWakeMonitor() }, usageStore: demo ? nil : UsageStatisticsStore(), onChange: onChange)
+        }, bridgeFactory: { VendorKeyBridge(environment: environment) }, heartbeatIdleTimeout: heartbeatIdleTimeout, wakeMonitorFactory: { demo ? nil : MacDeviceWakeMonitor() }, usageStore: demo ? nil : UsageStatisticsStore(),
+                  profileStore: demo ? nil : AppProfileStore(), onChange: onChange)
     }
 
     init(demo: Bool, transportFactory: @escaping () -> DeviceTransport,
@@ -78,6 +86,7 @@ public final class NativeDeviceService: @unchecked Sendable {
          idleClock: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
          wakeMonitorFactory: @escaping () -> DeviceWakeMonitoring? = { nil },
          usageStore: UsageStatisticsStore? = nil,
+         profileStore: AppProfileStore? = nil,
          onChange: @escaping @Sendable (DeviceSnapshot) -> Void) {
         self.wakeMonitorFactory = wakeMonitorFactory
         self.usageStore = demo ? nil : usageStore
@@ -85,6 +94,7 @@ public final class NativeDeviceService: @unchecked Sendable {
         self.transportFactory = transportFactory
         self.loadHostKeymap = loadHostKeymap
         self.saveHostKeymap = saveHostKeymap
+        self.profileStore = profileStore
         self.bridgeFactory = bridgeFactory
         self.batteryClock = batteryClock
         self.idleClock = idleClock
@@ -135,7 +145,7 @@ public final class NativeDeviceService: @unchecked Sendable {
         condition.lock()
         defer { condition.unlock() }
         guard !stopping, !finished else { return }
-        // 此处不能解禁；先让 worker 消化之前的 sleep 并取消旧手势。
+        // Do not unblock here; let the worker process the earlier sleep and cancel old gestures first.
         jobs.append(.resumeAfterWake(sleepGeneration))
         condition.signal()
     }
@@ -150,10 +160,18 @@ public final class NativeDeviceService: @unchecked Sendable {
         enqueue(.applyLighting(configuration, expected, requestID, setKnobBrightness))
     }
     public func apply(changes: [KeyChange], expected: [KeyBinding]) { enqueue(.apply(changes, expected)) }
-    /// 普通编辑只保存并激活本机动作，不写设备可编程按键表。
+    /// Plain edits only save and activate local actions; they never write the device's programmable key table.
     public func applyHostKeymap(_ configuration: HostKeymap, requestID: UUID = UUID()) {
         enqueue(.applyHostKeymap(configuration, requestID))
     }
+    /// Saves every app profile at once; the result arrives as the host save result.
+    public func applyAppProfiles(_ profiles: [AppProfile], requestID: UUID = UUID()) {
+        enqueue(.applyAppProfiles(profiles, requestID))
+    }
+    /// While paused, the device's controls do nothing on this Mac; it stays connected.
+    public func setPaused(_ paused: Bool) { enqueue(.pause(paused)) }
+    /// The app in front chooses the profile.
+    public func setFrontmostApplication(_ bundleIdentifier: String?) { enqueue(.frontmost(bundleIdentifier)) }
     public func requestFnPermissions() { enqueue(.permissions) }
     public func checkFnPermissions() { enqueue(.checkPermissions) }
 
@@ -234,10 +252,30 @@ public final class NativeDeviceService: @unchecked Sendable {
                     state.hostSaveResult = HostSaveResult(requestID: requestID, error: error.localizedDescription)
                     throw error
                 }
+            case .applyAppProfiles(let profiles, let requestID):
+                do {
+                    try AppProfiles.validate(profiles)
+                    guard !profilesUnreadable else {
+                        throw DeviceProtocolError.message("The app profile file could not be read, so it was not overwritten. Move it away and restart Molanzi.")
+                    }
+                    try profileStore?.save(profiles)
+                    state.appProfiles = profiles
+                    synchronizeFn()
+                    state.hostSaveResult = HostSaveResult(requestID: requestID)
+                } catch {
+                    state.hostSaveResult = HostSaveResult(requestID: requestID, error: error.localizedDescription)
+                    throw error
+                }
+            case .pause(let paused):
+                state.paused = paused
+                synchronizeFn()
+            case .frontmost(let bundleIdentifier):
+                state.frontmostApplication = bundleIdentifier
+                synchronizeFn()
             case .suspendForSleep(let date):
                 disconnectDevice(at: date)
             case .resumeAfterWake(let generation):
-                // 即使 wake 先于 sleep 任务被处理，也不能复活睡前的 pending/held。
+                // Even if wake is handled before the sleep task, pre-sleep pending/held state must not come back.
                 disconnectDevice()
                 condition.lock()
                 if generation == sleepGeneration { inputSuspended = false }
@@ -275,18 +313,18 @@ public final class NativeDeviceService: @unchecked Sendable {
             state.error = message
             nextConnect = now + 2
         }
-        // 先处理监听故障，不能把丢失的松开报文当作已释放。
+        // Handle monitor failures first; a lost release report must not count as released.
         synchronizeWakeMonitor()
-        // 自动恢复仅在外层循环执行，不能从 HID 回调重入查询或关闭回调缓冲区。
+        // Automatic recovery runs only in the outer loop; it must not re-enter queries or close the callback buffer from a HID callback.
         finishHeartbeatResumeIfReleased()
-        // 停止保活必须同时停止后台查询，给固件留下真正无请求的空闲窗口。
-        // 仍泵送接收回调，以处理 USB 拔出和物理松开；显式刷新不受此限制。
+        // Stopping keepalive must stop background queries too, leaving the firmware a truly request-free idle window.
+        // Still pump receive callbacks to handle USB removal and physical releases; explicit refresh is not limited by this.
         checkHeartbeatIdleTimeout()
         if state.connected && !state.heartbeatPausedForInactivity && now >= nextCheck {
             nextCheck = now + 2
             do { try checkOnline() }
             catch {
-                // 查询超时保留只读厂商通道；暂停心跳，避免在无法转发时继续接管输入。
+                // A query timeout keeps the read-only vendor channel; pause the heartbeat so input is not taken over while it cannot be forwarded.
                 state.online = nil
                 state.error = error.localizedDescription
             }
@@ -313,10 +351,10 @@ public final class NativeDeviceService: @unchecked Sendable {
             resetHeartbeatIdleTimer()
             nextBatteryCheck = 0
             if !demo && backgroundActivity == nil {
-                // 防止隐藏窗口后的 App Nap 延后心跳与输入处理，但允许 Mac 正常睡眠。
+                // Keep App Nap from delaying heartbeats and input handling after the window hides, while still letting the Mac sleep normally.
                 backgroundActivity = ProcessInfo.processInfo.beginActivity(
                     options: .userInitiatedAllowingIdleSystemSleep,
-                    reason: "维护 Vibe Key 的连接、心跳与输入转换")
+                    reason: "Maintaining the Vibe Key connection, heartbeat and input translation")
             }
         }
         try transport.pump(for: 0)
@@ -328,14 +366,14 @@ public final class NativeDeviceService: @unchecked Sendable {
     private func checkOnline() throws {
         let wasOnline = state.online
         let wasConfirmedOnline = lastConfirmedOnline
-        // 查询中的回调继续使用上一次已确认状态，不能每两秒取消一次按住动作。
+        // Callbacks during a query keep using the last confirmed state, so holds are not cancelled every two seconds.
         do { state.online = try transport?.queryOnline() }
         catch { state.online = nil; throw error }
         lastConfirmedOnline = state.online
         if state.online == true && wasConfirmedOnline == false { resetHeartbeatIdleTimer() }
         if state.online == false {
             suspendUsage()
-            // 离线清掉可能丢失 up 的物理按住状态，但保持空闲暂停原因。
+            // Going offline clears physical holds that may have lost their up, but keeps the idle pause reason.
             heartbeatIdleTimer.reset(at: idleClock())
             clearBattery()
             state.lighting = nil
@@ -343,7 +381,7 @@ public final class NativeDeviceService: @unchecked Sendable {
             state.lightingError = nil
             state.lightingFailureFields = []
             state.lightingResult = nil
-            state.error = "接收器已连接，但 Vibe Key 本体离线，请长按电源键开机。"
+            state.error = "The receiver is connected, but Vibe Key is offline. Press and hold its power key to turn it on."
         } else if state.online == true && (wasOnline != true || state.keys.isEmpty) {
             if wasOnline != true { nextBatteryCheck = 0 }
             try refreshKeys()
@@ -352,7 +390,7 @@ public final class NativeDeviceService: @unchecked Sendable {
 
     private func lightingTransport() throws -> DeviceTransport {
         guard state.connected, state.online == true, !isInputSuspended, let transport else {
-            throw DeviceProtocolError.message("请先连接并唤醒设备。")
+            throw DeviceProtocolError.message("Connect and wake the device first.")
         }
         return transport
     }
@@ -362,7 +400,7 @@ public final class NativeDeviceService: @unchecked Sendable {
         state.lightingResult = nil
         do {
             let value = try lightingTransport().readLighting()
-            guard !isInputSuspended else { throw DeviceProtocolError.message("请先连接并唤醒设备。") }
+            guard !isInputSuspended else { throw DeviceProtocolError.message("Connect and wake the device first.") }
             state.lighting = value
             state.lightingKnobBrightnessConfirmation = transport?.acknowledgedKnobBrightness
             state.lightingError = nil
@@ -381,30 +419,30 @@ public final class NativeDeviceService: @unchecked Sendable {
             let transport = try lightingTransport()
             let current = try transport.readLighting()
             state.lighting = current
-            // wire[27] 已由实物验证会返回旧值，不能作为冲突依据。
+            // wire[27] is verified on hardware to return a stale value, so it cannot signal a conflict.
             guard current.differingFields(from: expected, ignoringKnobBrightness: true).isEmpty,
-                  transport.acknowledgedKnobBrightness == nil || transport.acknowledgedKnobBrightness == expected.lights[3].alwaysOnBrightness else { throw DeviceProtocolError.message("设备灯效已变化，请重新读取后再应用。") }
-            guard !isInputSuspended else { throw DeviceProtocolError.message("请先连接并唤醒设备。") }
+                  transport.acknowledgedKnobBrightness == nil || transport.acknowledgedKnobBrightness == expected.lights[3].alwaysOnBrightness else { throw DeviceProtocolError.message("Device lighting has changed. Reload it before applying your edits.") }
+            guard !isInputSuspended else { throw DeviceProtocolError.message("Connect and wake the device first.") }
             attemptedWrite = true
             try transport.writeLighting(desired, expected: expected, setKnobBrightness: setKnobBrightness)
             state.lightingKnobBrightnessConfirmation = transport.acknowledgedKnobBrightness
             let actual = try transport.readLighting()
-            guard !isInputSuspended else { throw DeviceProtocolError.message("请先连接并唤醒设备。") }
+            guard !isInputSuspended else { throw DeviceProtocolError.message("Connect and wake the device first.") }
             state.lighting = actual
             var failures = desired.differingFields(from: actual, ignoringKnobBrightness: true)
             let knobChanged = setKnobBrightness || desired.lights[3].alwaysOnBrightness != expected.lights[3].alwaysOnBrightness
             if knobChanged && transport.acknowledgedKnobBrightness != desired.lights[3].alwaysOnBrightness {
-                failures.append("旋钮常亮亮度")
+                failures.append("Knob always-on brightness")
             }
             guard failures.isEmpty else {
                 state.lightingFailureFields = failures
-                state.lightingResult = HostSaveResult(requestID: requestID, error: "部分灯效未生效。")
+                state.lightingResult = HostSaveResult(requestID: requestID, error: "Some lighting settings were not applied.")
                 return
             }
             state.lightingError = nil
             state.lightingResult = HostSaveResult(requestID: requestID)
         } catch {
-            // 多条设备写入没有事务保证；失败后尽量读回，不自动回滚覆盖设备状态。
+            // Multiple device writes have no transaction; after a failure read back where possible, without automatically rolling back over the device state.
             if attemptedWrite {
                 state.lighting = try? lightingTransport().readLighting()
                 state.lightingKnobBrightnessConfirmation = transport?.acknowledgedKnobBrightness
@@ -421,7 +459,7 @@ public final class NativeDeviceService: @unchecked Sendable {
               !state.heartbeatPausedForInactivity, let transport else { return }
         let now = batteryClock()
         guard now >= nextBatteryCheck else { return }
-        // 电量是低频遥测，失败也等下个周期；查询沿用 transport 的输入和心跳泵送。
+        // Battery is low-frequency telemetry, so a failure waits for the next cycle; the query reuses the transport's input and heartbeat pumping.
         nextBatteryCheck = now + 20
         do {
             let battery = try transport.readBattery()
@@ -443,7 +481,7 @@ public final class NativeDeviceService: @unchecked Sendable {
 
     private func refreshKeys() throws {
         guard state.connected, let transport = transport else {
-            throw DeviceProtocolError.message("请先连接设备。")
+            throw DeviceProtocolError.message("Connect the device first.")
         }
         do {
             let keys = try (0..<6).map { try transport.readKey(index: $0) }
@@ -463,18 +501,18 @@ public final class NativeDeviceService: @unchecked Sendable {
               Set(expected.map(\.index)) == Set(changes.map(\.index)),
               Set(expected.map(\.index)).count == expected.count,
               expected.allSatisfy({ $0.entries.count <= 24 }) else {
-            throw DeviceProtocolError.message("修改列表或原始配置无效，请刷新后重试。")
+            throw DeviceProtocolError.message("The change list or original configuration is invalid. Refresh and try again.")
         }
         for change in changes {
             _ = try DeviceProtocol.writeRequest(index: change.index, entries: [[2, change.code]])
         }
         guard state.connected, state.online == true, let transport = transport else {
-            throw DeviceProtocolError.message("请先连接并打开设备。")
+            throw DeviceProtocolError.message("Connect and turn on the device first.")
         }
         try refreshKeys()
         for original in expected {
             guard state.keys[original.index].entries == original.entries else {
-                throw DeviceProtocolError.message("设备配置已被其他程序修改，请刷新后重新确认草稿。")
+                throw DeviceProtocolError.message("Another app changed the device configuration. Refresh and review your draft again.")
             }
         }
         do {
@@ -485,15 +523,15 @@ public final class NativeDeviceService: @unchecked Sendable {
                 let readback = try transport.readKey(index: change.index)
                 state.keys[change.index] = readback
                 guard readback.entries == desired else {
-                    throw DeviceProtocolError.message("设备回读与目标键码不一致。")
+                    throw DeviceProtocolError.message("The device readback does not match the requested key code.")
                 }
             }
             try refreshKeys()
         } catch {
             let originalError = error.localizedDescription
-            // 设备写入没有事务保证；尽量展示已生效的部分，绝不自动写回旧值。
+            // Device writes have no transaction; show whatever took effect, and never automatically write back old values.
             try? refreshKeys()
-            throw DeviceProtocolError.message("写入未全部完成，部分改动可能已生效。" + originalError)
+            throw DeviceProtocolError.message("Writing did not complete. Some changes may already have taken effect. " + originalError)
         }
     }
 
@@ -507,7 +545,7 @@ public final class NativeDeviceService: @unchecked Sendable {
         var handoffError: String?
         if state.connected && softwareOnline != false {
             do { try transport?.setSoftwareOnline(false) }
-            catch { handoffError = "退出主机控制失败：" + error.localizedDescription }
+            catch { handoffError = "Could not leave host control: " + error.localizedDescription }
         }
         softwareOnline = nil
         softwareOnlineError = nil
@@ -535,7 +573,7 @@ public final class NativeDeviceService: @unchecked Sendable {
     }
 
     private func synchronizeFn() {
-        // 运行时只使用成功持久化的本机动作；设备回读始终与本机配置独立。
+        // The runtime uses only successfully saved local actions; device readback always stays separate from the local configuration.
         checkHeartbeatIdleTimeout()
         let enabled = state.connected && !isInputSuspended && softwareOnlineError == nil && !state.heartbeatPausedForInactivity && state.hostKeymap != nil
         guard let bridge = bridge else {
@@ -543,8 +581,16 @@ public final class NativeDeviceService: @unchecked Sendable {
             updateHeartbeat()
             return
         }
-        bridge.synchronize(configuration: state.hostKeymap, connected: state.connected && !isInputSuspended,
-                           online: state.heartbeatPausedForInactivity || softwareOnlineError != nil ? nil : state.online)
+        let profile = state.hostKeymap == nil ? nil : AppProfiles.profile(for: state.frontmostApplication, in: state.appProfiles)
+        state.activeAppProfile = profile?.id
+        // Unchanged saved actions mean the app in front changed.
+        let unchanged = synchronizedKeymap == state.hostKeymap && synchronizedProfiles == state.appProfiles
+        synchronizedKeymap = state.hostKeymap
+        synchronizedProfiles = state.appProfiles
+        bridge.synchronize(configuration: profile?.keymap ?? state.hostKeymap, connected: state.connected && !isInputSuspended,
+                           online: state.heartbeatPausedForInactivity || softwareOnlineError != nil ? nil : state.online,
+                           waitForIdle: unchanged)
+        bridge.paused = state.paused
         bridge.pump()
         state.fn = bridge.status
         updateHeartbeat()
@@ -578,7 +624,7 @@ public final class NativeDeviceService: @unchecked Sendable {
         guard state.connected, state.online == true, !isInputSuspended,
               !state.heartbeatPausedForInactivity, heartbeatIdleTimer.expired(at: idleClock()) else { return }
         state.heartbeatPausedForInactivity = true
-        // 先停心跳和主机动作；保留物理按住隔离，恢复时不能重放暂停期间的 down。
+        // Stop the heartbeat and host actions first; keep physical hold isolation so downs during the pause are not replayed on resume.
         transport?.heartbeatEnabled = false
         bridge?.synchronize(configuration: state.hostKeymap, connected: true, online: nil)
         state.fn = bridge?.status ?? FnStatus()
@@ -593,7 +639,7 @@ public final class NativeDeviceService: @unchecked Sendable {
         state.lastHeartbeat = enabled ? transport?.lastHeartbeat : nil
     }
 
-    /// 只在外层 worker 调用：HID 回调仅改变意图，不重入设备写入。
+    /// Called only from the outer worker: HID callbacks change only intent and never re-enter device writes.
     private func synchronizeSoftwareOnline() {
         guard state.connected, softwareOnlineError == nil, let transport else { return }
         let desired = state.heartbeatEnabled
@@ -603,7 +649,7 @@ public final class NativeDeviceService: @unchecked Sendable {
             softwareOnline = desired
         } catch {
             softwareOnline = nil
-            softwareOnlineError = "主机控制交接失败，请点击恢复保活重试：" + error.localizedDescription
+            softwareOnlineError = "Could not hand over host control. Click Resume Keepalive to retry: " + error.localizedDescription
             transport.heartbeatEnabled = false
             state.heartbeatEnabled = false
             state.lastHeartbeat = nil
@@ -631,11 +677,11 @@ public final class NativeDeviceService: @unchecked Sendable {
             updateHeartbeat()
             return
         }
-        // 唤醒手势可能已由标准 HID 直出；只记录恢复请求，整组松开后才切回主机转发。
+        // The wake gesture may already have gone out as standard HID; only record the resume request and switch back to host forwarding once everything is released.
         if state.connected && state.heartbeatPausedForInactivity && (0..<6).contains(event.index) {
             if event.pressed || heartbeatResumeRequested { requestAutomaticHeartbeatResume() }
         }
-        // 查询暂时失败时仍消费松开，避免恢复在线后残留 held 导致永不空闲。
+        // Consume releases even while queries fail temporarily, so a leftover held state cannot block idle forever after coming back online.
         if state.connected && (state.online == true || state.heartbeatPausedForInactivity || !event.pressed) {
             usage.receive(event, at: Date())
             heartbeatIdleTimer.receive(event, at: idleClock())
@@ -649,7 +695,7 @@ public final class NativeDeviceService: @unchecked Sendable {
     }
 
     private func requestAutomaticHeartbeatResume() {
-        // 两个输入接口的同一组 down/up 可能稍有错位，留出短暂排空窗口，避免双发。
+        // The same down/up pair can arrive slightly out of step on the two input interfaces; leave a short drain window to avoid double sends.
         guard !heartbeatResumeRequested || heartbeatResumeNotBefore != nil else { return }
         heartbeatResumeRequested = true
         heartbeatResumeNotBefore = idleClock() + 0.1
@@ -700,7 +746,7 @@ public final class NativeDeviceService: @unchecked Sendable {
         } else {
             bridge?.pump()
         }
-        // 查询等待中的每次 pump 也复查，撤权或睡眠后不能再发送下一次心跳。
+        // Recheck on every pump while waiting for a query; after permission loss or sleep, the next heartbeat must not go out.
         updateHeartbeat()
     }
 
@@ -710,6 +756,10 @@ public final class NativeDeviceService: @unchecked Sendable {
             state.hostKeymap = .defaultKeymap
             configurationState = .ready
             return
+        }
+        do { state.appProfiles = try profileStore?.load() ?? [] } catch {
+            profilesUnreadable = true
+            state.appProfilesError = "The app profiles could not be read and are not used: " + error.localizedDescription
         }
         do {
             if let saved = try loadHostKeymap() {
@@ -722,17 +772,17 @@ public final class NativeDeviceService: @unchecked Sendable {
             }
         } catch {
             configurationState = .invalidFile
-            hostConfigurationError = "本机动作配置读取失败，已保留原文件且停止动作执行：" + error.localizedDescription
+            hostConfigurationError = "Could not read the local action configuration. The original file was preserved and actions were stopped: " + error.localizedDescription
         }
     }
 
     private func applyHostConfiguration(_ configuration: HostKeymap) throws {
         do {
             guard configurationState != .notLoaded, configurationState != .invalidFile else {
-                throw DeviceProtocolError.message("请先修复已报告的本机配置文件错误并重新启动；原文件不会覆盖。")
+                throw DeviceProtocolError.message("Fix the reported local configuration error and restart. The original file will not be overwritten.")
             }
             try configuration.validate()
-            // 保存成功才更新快照并切换运行时；失败时继续使用完整的旧配置。
+            // Update the snapshot and switch the runtime only after a successful save; on failure keep the complete old configuration.
             if !demo { try saveHostKeymap(configuration) }
             state.hostKeymap = configuration
             state.hostConfigurationMissing = false
@@ -741,7 +791,7 @@ public final class NativeDeviceService: @unchecked Sendable {
             state.error = nil
             synchronizeFn()
         } catch {
-            hostConfigurationError = "本机动作配置未更改：" + error.localizedDescription
+            hostConfigurationError = "The local action configuration was not changed: " + error.localizedDescription
             throw error
         }
     }
@@ -766,7 +816,7 @@ public final class NativeDeviceService: @unchecked Sendable {
             savedUsageDays = days
         } catch {
             usageLoadFailed = true
-            state.usageError = "使用统计读取失败，原文件已保留：" + error.localizedDescription
+            state.usageError = "Could not read usage statistics. The original file was kept: " + error.localizedDescription
         }
     }
 
@@ -777,7 +827,7 @@ public final class NativeDeviceService: @unchecked Sendable {
             savedUsageDays = usage.days
             state.usageError = nil
         } catch {
-            state.usageError = "使用统计保存失败：" + error.localizedDescription
+            state.usageError = "Could not save usage statistics: " + error.localizedDescription
         }
     }
 
@@ -794,15 +844,15 @@ public final class NativeDeviceService: @unchecked Sendable {
             if !isInputSuspended { usage.advance(to: Date()) }
             state.usageDays = usage.days
         }
-        // 输入热路径只修改内存；最多每分钟落盘一次，并在断线、睡眠、停止时落盘。
+        // The input hot path changes only memory; write to disk at most once a minute, and on disconnect, sleep or stop.
         if now >= nextUsageSave {
             nextUsageSave = now + 60
             saveUsage()
         }
         var snapshot = state
-        // 设备查询成功不能抹掉损坏文件或保存失败；用户必须始终看得到这个错误。
+        // A successful device query must not clear a corrupt file or save failure; the user must always see this error.
         if let wakeMonitorError, state.heartbeatPausedForInactivity {
-            snapshot.error = "按键唤醒监听不可用，请点击恢复保活：" + wakeMonitorError
+            snapshot.error = "Automatic wake monitoring is unavailable; click Resume Keepalive: " + wakeMonitorError
         }
         snapshot.controlHandoffFailed = softwareOnlineError != nil
         if let softwareOnlineError { snapshot.error = softwareOnlineError }

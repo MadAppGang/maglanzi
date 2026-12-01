@@ -2,7 +2,7 @@ import SwiftUI
 import Charts
 import OlanziCore
 
-/// 菜单栏概览沿用工作区配色；统计只描述设备活动，不猜测正在运行的应用。
+/// The menu bar overview uses the workspace colors. Stats describe device activity only and don't guess which app is running.
 struct DriverStatusView: View {
     @ObservedObject var model: AppModel
     let settings: () -> Void
@@ -26,8 +26,8 @@ struct DriverStatusView: View {
         }
     }
     private func duration(_ seconds: Double) -> String {
-        if seconds < 60 { return model.lf("%d 秒", Int(seconds)) }
-        return model.lf("%d 分钟", Int(seconds / 60))
+        if seconds < 60 { return model.lf("%d sec", Int(seconds)) }
+        return model.lf("%d minutes", Int(seconds / 60))
     }
     var body: some View {
         TimelineView(.periodic(from: .now, by: 5)) { context in
@@ -38,11 +38,11 @@ struct DriverStatusView: View {
                     Image(nsImage: VibeKeyIcon.image).resizable().scaledToFit()
                         .frame(width: 24, height: 24).foregroundStyle(Palette.accent)
                     VStack(alignment: .leading, spacing: 3) {
-                        Text("Olanzi").font(.headline)
-                        Text(model.l("后台设备服务")).font(.caption).foregroundStyle(.secondary)
+                        Text("Molanzi").font(.headline)
+                        Text(model.l("Background device service")).font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
-                    if model.demo { Text(model.l("演示模式")).font(.caption).foregroundStyle(Palette.accent) }
+                    if model.demo { Text(model.l("Demo Mode")).font(.caption).foregroundStyle(Palette.accent) }
                     else { Label(model.batteryText, systemImage: model.batterySymbol).font(.caption).help(model.batteryHelp) }
                 }
                 VStack(alignment: .leading, spacing: 8) {
@@ -50,18 +50,18 @@ struct DriverStatusView: View {
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(model.online ? Palette.accent : Palette.text)
                     HStack {
-                        Text(model.l(model.device.heartbeatPausedForInactivity ? "因空闲已停止保活" : model.device.heartbeatEnabled ? "心跳运行中" : "心跳已暂停"))
+                        Text(model.l(model.device.heartbeatPausedForInactivity ? "Keepalive stopped due to inactivity" : model.device.heartbeatEnabled ? "Heartbeat Active" : "Heartbeat Paused"))
                         Spacer()
                         if model.device.heartbeatPausedForInactivity || model.device.controlHandoffFailed {
-                            Button(model.l("恢复保活")) { model.resumeHeartbeat() }
+                            Button(model.l("Resume keepalive")) { model.resumeHeartbeat() }
                         } else {
-                            Button(model.l(model.device.connected ? "断开设备" : "连接设备")) {
+                            Button(model.l(model.device.connected ? "Disconnect Device" : "Connect Device")) {
                                 if model.device.connected { model.disconnect() } else { model.connect() }
                             }.disabled(model.device.busy)
                         }
                     }.font(.caption)
                     if model.needsPermissionSetup {
-                        Button(action: settings) { Label(model.l("需要授予输入权限"), systemImage: "exclamationmark.shield") }
+                        Button(action: settings) { Label(model.l("Input permissions required"), systemImage: "exclamationmark.shield") }
                             .font(.caption).foregroundStyle(.orange)
                     }
                     if let error = model.device.error {
@@ -70,21 +70,22 @@ struct DriverStatusView: View {
                     }
                 }
                 .padding(12).background(Palette.surface, in: RoundedRectangle(cornerRadius: 10))
-                Text(model.l("今日活动")).font(.subheadline.weight(.semibold))
+                RecentTranscripts(history: model.history)
+                Text(model.l("Today")).font(.subheadline.weight(.semibold))
                 HStack(spacing: 8) {
-                    metric("按键", value: today.keys.formatted(), symbol: "keyboard")
-                    metric("旋钮转动", value: today.turns.formatted(), symbol: "dial.low")
-                    metric("活跃时间", value: duration(today.seconds), symbol: "clock")
+                    metric("Key presses", value: today.keys.formatted(), symbol: "keyboard")
+                    metric("Knob turns", value: today.turns.formatted(), symbol: "dial.low")
+                    metric("Active time", value: duration(today.seconds), symbol: "clock")
                 }
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
-                        Text(model.l("最近 7 天")).font(.subheadline.weight(.semibold))
+                        Text(model.l("Last 7 days")).font(.subheadline.weight(.semibold))
                         Spacer()
                         Text(duration(days.reduce(0) { $0 + $1.seconds })).font(.caption).foregroundStyle(.secondary)
                     }
                     Chart(days) { day in
-                        BarMark(x: .value(model.l("日期"), day.date, unit: .day),
-                                y: .value(model.l("分钟"), day.seconds / 60))
+                        BarMark(x: .value(model.l("Date"), day.date, unit: .day),
+                                y: .value(model.l("Minutes"), day.seconds / 60))
                             .foregroundStyle(Calendar.current.isDateInToday(day.date) ? Palette.accent : Palette.accent.opacity(0.4))
                             .cornerRadius(3)
                             .accessibilityLabel(day.date.formatted(.dateTime.month().day().locale(model.localizer.locale)))
@@ -103,16 +104,16 @@ struct DriverStatusView: View {
                     .chartYAxis { AxisMarks(position: .leading, values: .automatic(desiredCount: 3)) }
                     .frame(height: 104)
                     if days.allSatisfy({ $0.keys + $0.turns == 0 }) {
-                        Text(model.l("按一下设备，开始积累你的使用足迹。")).font(.caption).foregroundStyle(.secondary)
+                        Text(model.l("Use your device to start your activity history.")).font(.caption).foregroundStyle(.secondary)
                     }
-                    Text(model.l("每次操作后的 30 秒计为活跃时间，重叠不重复；纵轴为分钟。"))
+                    Text(model.l("Active time counts 30 seconds after each action, without overlap. Chart shows minutes."))
                         .font(.system(size: 10)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
                 if model.device.usageError != nil {
-                    Label(model.l("统计暂未保存，请检查本地存储。"), systemImage: "exclamationmark.triangle")
+                    Label(model.l("Statistics could not be saved. Check local storage."), systemImage: "exclamationmark.triangle")
                         .font(.caption).foregroundStyle(.orange).help(model.device.usageError ?? "")
                 }
-                Text(model.l("仅在本机保存活动汇总，不记录输入内容。"))
+                Text(model.l("Activity totals stay on this Mac. Typed content is never recorded."))
                     .font(.system(size: 10)).foregroundStyle(.secondary)
                 Divider()
                 HStack {
@@ -120,15 +121,16 @@ struct DriverStatusView: View {
                         Image(systemName: "power").foregroundStyle(.red)
                     }
                     .buttonStyle(OlanziButtonStyle())
-                    .help(model.l("退出 Olanzi"))
-                    .accessibilityLabel(model.l("退出 Olanzi"))
+                    .help(model.l("Quit Molanzi"))
+                    .accessibilityLabel(model.l("Quit Molanzi"))
                     Spacer()
+                    PauseButton(model: model)
                     Button(action: settings) {
                         Image(systemName: "gearshape")
                     }
                     .buttonStyle(OlanziButtonStyle())
-                    .help(model.l("设置"))
-                    .accessibilityLabel(model.l("设置"))
+                    .help(model.l("Settings"))
+                    .accessibilityLabel(model.l("Settings"))
                 }
             }
             .padding(20).frame(width: 380)
@@ -145,5 +147,19 @@ struct DriverStatusView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading).padding(10)
         .background(Palette.surface, in: RoundedRectangle(cornerRadius: 8))
+    }
+}
+
+/// Stops the device's controls from acting on this Mac, and starts them again.
+struct PauseButton: View {
+    @ObservedObject var model: AppModel
+
+    var body: some View {
+        Button { model.setPaused(!model.device.paused) } label: {
+            Label(model.device.paused ? "Resume" : "Pause", systemImage: model.device.paused ? "play.fill" : "pause.fill")
+                .foregroundStyle(model.device.paused ? Palette.accent : Palette.text)
+        }
+        .buttonStyle(OlanziButtonStyle())
+        .help(model.device.paused ? "The controls do nothing until you resume." : "Pause the device: its controls do nothing until you resume.")
     }
 }

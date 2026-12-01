@@ -1,4 +1,4 @@
-"""Fn 设置与设备通道、无人值守连接的集成验证。"""
+"""Integration tests for Fn settings with the device channel and unattended connection."""
 import time
 import unittest
 from unittest.mock import Mock
@@ -32,7 +32,7 @@ class IntegrationTests(unittest.TestCase):
         self.assertTrue(state['heartbeat']['enabled'])
         self.assertEqual(len(state['keys']), 6)
         self.assertFalse(state['fnBridge']['active'])
-        self.assertIn('权限', state['fnBridge']['error'])
+        self.assertIn('permission', state['fnBridge']['error'])
         backend.open.assert_not_called()
         backend.request_permissions.assert_not_called()
         controller.dispatch('fn_permissions')

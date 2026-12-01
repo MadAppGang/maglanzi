@@ -1,4 +1,4 @@
-/* 配色对齐 VIA 的 Olivia Dark：暖杏色强调、深灰背景与灰色控件。 */
+/* Palette follows VIA's Olivia Dark: warm apricot accent, dark grey background and grey controls. */
 :root {
   color-scheme: dark;
   --bg: #222;
@@ -1797,7 +1797,7 @@ dialog p {
   }
 }
 
-/* Fn 是本机桥接开关，不与写入设备的键位草稿混用。 */
+/* Fn is a host-side bridge switch, kept apart from the key-map draft written to the device. */
 .fn-panel { padding: 23px 0; border-bottom: 1px solid var(--border); }
 .fn-panel.compact { padding: 17px 0; }
 .fn-heading { display:flex; align-items:center; justify-content:space-between; gap:16px; margin-bottom:12px; }

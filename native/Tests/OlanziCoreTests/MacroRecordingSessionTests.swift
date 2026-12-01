@@ -29,7 +29,7 @@ final class MacroRecordingSessionTests: XCTestCase {
         session.receiveKeyDown(keyCode: 11, flags: 0, at: 101.1254)
         session.receiveKeyUp(keyCode: 11, flags: 0, at: 102)
         XCTAssertEqual(session.steps, [keyboard(0x04), .delay(0.125), keyboard(0x05)])
-        // 本机录制和 QMK 代码模式保持可往返，不把浮点事件时间导出为非法小数毫秒。
+        // Native recording and QMK code mode stay round-trippable; floating-point event times are not exported as invalid fractional milliseconds.
         XCTAssertEqual(try QMKMacroCodec.decode(QMKMacroCodec.encode(session.steps)), session.steps)
     }
 
@@ -58,7 +58,7 @@ final class MacroRecordingSessionTests: XCTestCase {
         XCTAssertEqual(session.steps, [keyboard(0x04)])
         XCTAssertFalse(session.isRecording)
         XCTAssertFalse(session.hasPendingChord)
-        XCTAssertTrue(session.error?.contains("10 秒") == true)
+        XCTAssertTrue(session.error?.contains("10 seconds") == true)
     }
 
     func testIntervalIncludesModifierPressButNotTimeHeldInChord() {
@@ -100,7 +100,7 @@ final class MacroRecordingSessionTests: XCTestCase {
         XCTAssertEqual(session.steps, [keyboard(0x04)])
         XCTAssertFalse(session.isRecording)
         XCTAssertFalse(session.hasPendingChord)
-        XCTAssertTrue(session.error?.contains("失去焦点") == true)
+        XCTAssertTrue(session.error?.contains("lost focus") == true)
         session.receiveKeyUp(keyCode: 11, flags: 0, at: 1.1)
         session.receiveKeyDown(keyCode: 8, flags: 0, at: 2)
         XCTAssertEqual(session.steps, [keyboard(0x04)])
@@ -108,7 +108,7 @@ final class MacroRecordingSessionTests: XCTestCase {
 
     func testManualStopPreservesCompletedStepsWithoutAddingEscapeOrIncompleteStep() {
         var session = MacroRecordingSession(recordDelays: false)
-        // Esc 是可录制的真实动作，不是停止录制的隐式快捷键。
+        // Esc is a real recordable action, not an implicit shortcut that stops recording.
         session.receiveKeyDown(keyCode: 53, flags: 0, at: 0)
         session.receiveKeyUp(keyCode: 53, flags: 0, at: 0.1)
         session.receiveKeyDown(keyCode: 0, flags: 0, at: 1)

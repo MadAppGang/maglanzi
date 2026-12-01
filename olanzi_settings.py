@@ -1,4 +1,4 @@
-"""保存本机功能开关；与设备内的键位配置分开。"""
+"""Stores local feature switches, separate from the on-device key mapping."""
 from __future__ import annotations
 
 import json
@@ -18,14 +18,14 @@ class LocalSettings:
                 value = json.loads(self.path.read_text(encoding='utf-8'))
                 if (not isinstance(value, dict) or value.get('version') != 1
                         or type(value.get('fnEnabled')) is not bool):
-                    raise ValueError('设置格式不受支持')
+                    raise ValueError('Unsupported settings format')
                 self.fn_enabled = value['fnEnabled']
             except (OSError, ValueError) as exc:
-                self.error = f'无法读取本机设置，Fn 转换暂不启用：{exc}'
+                self.error = f'Cannot read local settings; Fn conversion stays disabled: {exc}'
 
     def save_fn(self, enabled):
         if type(enabled) is not bool:
-            raise ValueError('Fn 开关必须为布尔值')
+            raise ValueError('The Fn switch must be a boolean')
         if self.persistent:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             temporary = None

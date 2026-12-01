@@ -1,6 +1,6 @@
 import Foundation
 
-/// 只解析可无损映射为本机宏的 QMK 语句子集；不编译或执行 C 代码。
+/// Parses only the subset of QMK statements that maps losslessly to local macros; never compiles or runs C code.
 public enum QMKMacroCodec {
     public struct ParseError: LocalizedError, Equatable {
         public let line: Int
@@ -18,7 +18,7 @@ public enum QMKMacroCodec {
     }
 
     public static func encode(_ steps: [MacroStep]) throws -> String {
-        // 空编辑器允许进入代码模式，但 decode 和保存仍要求至少一个步骤。
+        // An empty editor may enter code mode, but decoding and saving still require at least one step.
         guard !steps.isEmpty else { return "" }
         try HostAction.macro(steps).validate()
         let lines = try steps.flatMap { step -> [String] in
@@ -32,7 +32,7 @@ public enum QMKMacroCodec {
                 }
                 return ["wait_ms(\(Int(milliseconds.rounded())));"]
             case .keyboard(let entries):
-                // 发射器去重、忽略 KC_NO，并先发送修饰键；代码采用相同顺序。
+                // The emitter deduplicates, ignores KC_NO and sends modifier keys first; the code uses the same order.
                 var seen = Set<UInt8>()
                 let active = entries.map(\.code).filter { $0 != 0 && seen.insert($0).inserted }
                 let codes = active.filter(isModifier) + active.filter { !isModifier($0) }
@@ -76,7 +76,7 @@ public enum QMKMacroCodec {
     }()
     private static func isModifier(_ code: UInt8) -> Bool { code == 1 || (0xE0...0xE7).contains(code) }
 
-    // 标准名称及 HID usage 来自 QMK Basic Keycodes；最终能力仍由 MacKeyEmitter 校验。
+    // Standard names and HID usages come from QMK Basic Keycodes; MacKeyEmitter still validates final capability.
     private static let keyNames: [String: UInt8] = {
         var result: [String: UInt8] = ["KC_NO": 0, "OLANZI_FN": 1]
         func add(_ code: Int, _ names: String) {
@@ -104,7 +104,7 @@ public enum QMKMacroCodec {
     }()
     private static let canonicalNames: [UInt8: String] = {
         var result: [UInt8: String] = [:]
-        // 首选短别名以便编辑；字典遍历顺序不得影响导出结果。
+        // Prefer short aliases for editing; dictionary iteration order must not affect the export.
         for name in keyNames.keys.sorted(by: { ($0.count, $0) > ($1.count, $1) }) { result[keyNames[name]!] = name }
         for (index, name) in modifierNames.enumerated() { result[UInt8(0xE0 + index)] = "KC_" + name }
         result[0x48] = "KC_PAUS"; result[0x47] = "KC_SCRL"
@@ -221,7 +221,7 @@ public enum QMKMacroCodec {
                 case "SEND_STRING": additions = try sendSequence(depth: 1)
                 case "register_code":
                     let keys = try registerGroup()
-                    // registerGroup 负责整组语句的所有右括号与分号。
+                    // registerGroup owns all closing parentheses and semicolons of the whole statement group.
                     steps.append(try checked(.keyboard(keys), at: token))
                     guard steps.count <= 32 else { throw error("Macro exceeds 32 steps.", at: token) }
                     continue
@@ -262,7 +262,7 @@ public enum QMKMacroCodec {
                 let inside = try keyExpression(depth: depth + 1, allowModifiers: true)
                 try expect(")")
                 guard !inside.contains(where: { $0.code == 1 }) else { throw error("Use register_code for OLANZI_FN combinations.", at: token) }
-                // QMK 的 16 位修饰编码只有一个左右选择位，混用会改变原义。
+                // QMK's 16-bit modifier encoding has a single left/right bit, so mixing sides would change the meaning.
                 let nestedMods = inside.dropLast().map(\.code)
                 guard nestedMods.allSatisfy({ ($0 < 0xE4) == (code < 0xE4) }) else {
                     throw error("Mixed left/right modifier expressions are not representable in QMK; use a register_code group.", at: token)
@@ -279,7 +279,7 @@ public enum QMKMacroCodec {
                 position += 1; try expect("("); keys.append(try basicKey()); try expect(")"); try expect(";")
                 guard keys.count <= 24 else { throw error("A chord may contain at most 24 keycodes.") }
             }
-            // 发射器始终先按修饰键；拒绝必须依赖其他事件顺序的 C 代码。
+            // The emitter always presses modifier keys first; reject C code that depends on any other event order.
             var sawOrdinary = false
             var seen = Set<UInt8>()
             for key in keys {

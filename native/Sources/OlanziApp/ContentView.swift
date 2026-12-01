@@ -21,42 +21,31 @@ struct ContentView: View {
         .frame(minWidth: 860, minHeight: 690)
         .buttonStyle(OlanziButtonStyle())
     }
-    private var languagePicker: some View {
-        Menu {
-            Button(model.l("跟随系统")) { model.language = .system }
-            Button("简体中文") { model.language = .simplifiedChinese }
-            Button("English") { model.language = .english }
-        } label: {
-            HStack {
-                Text(model.language == .system ? model.l("跟随系统") : model.language == .english ? "English" : "简体中文")
-                Spacer()
-                Image(systemName: "chevron.down").font(.caption)
-            }.font(.system(size: 13, weight: .medium))
-        }
-        .menuStyle(.borderlessButton).menuIndicator(.hidden)
-        .padding(.horizontal, 12).frame(height: 34)
-        .background(Palette.raised, in: RoundedRectangle(cornerRadius: 6))
-        .accessibilityLabel(model.l("界面语言"))
-    }
     private var appSettings: some View {
         VStack(alignment: .leading, spacing: 18) {
             HStack {
-                Text(model.l("设置")).font(.title2.bold())
+                Text(model.l("Settings")).font(.title2.bold())
                 Spacer()
-                Label(model.l("界面语言"), systemImage: "globe").font(.body)
-                languagePicker.labelsHidden().frame(width: 200)
             }
             LoginItemSettingsView(model: model)
+            DictationDisplaySettings()
+            LayerDisplaySettings()
             deviceSettings
             profiles
+            about
         }
+    }
+    private var about: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "info.circle").foregroundStyle(.secondary)
+            Text("Molanzi \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "") is based on Olanzi, the original Vibe Key driver.")
+            Link("Original Olanzi on GitHub", destination: AboutMolanzi.original)
+            Spacer()
+        }
+        .font(.callout).padding(18).background(Palette.surface, in: RoundedRectangle(cornerRadius: 10))
     }
     private var permissionWelcome: some View {
         VStack(spacing: 30) {
-            HStack {
-                Spacer()
-                languagePicker.labelsHidden().frame(width: 180)
-            }
             VStack(spacing: 20) {
                 Image(systemName: "slider.horizontal.3")
                     .font(.system(size: 30, weight: .medium))
@@ -65,18 +54,18 @@ struct ContentView: View {
                     .background(Palette.surface, in: RoundedRectangle(cornerRadius: 18))
                     .accessibilityHidden(true)
                 VStack(spacing: 10) {
-                    Text(model.l("欢迎使用 Olanzi")).font(.system(size: 30, weight: .semibold))
-                    Text(model.l("开启两项系统权限，开始设置你的 Vibe Key。"))
+                    Text(model.l("Welcome to Molanzi")).font(.system(size: 30, weight: .semibold))
+                    Text(model.l("Enable two system permissions to set up your Vibe Key."))
                         .font(.body).foregroundStyle(.secondary)
                 }
             }
             VStack(spacing: 0) {
-                permissionRow(title: model.l("输入监控"), symbol: "keyboard",
-                              detail: model.l("接收 Vibe Key 的按键与旋钮操作"),
+                permissionRow(title: model.l("Input Monitoring"), symbol: "keyboard",
+                              detail: model.l("Receive key presses and knob movements from Vibe Key"),
                               granted: model.permissionStatus.inputPermission == true)
                 Divider().padding(.horizontal, 22)
-                permissionRow(title: model.l("辅助功能"), symbol: "cursorarrow.rays",
-                              detail: model.l("让自定义按键在 macOS 中生效"),
+                permissionRow(title: model.l("Accessibility"), symbol: "cursorarrow.rays",
+                              detail: model.l("Enable your custom keys in macOS"),
                               granted: model.permissionStatus.accessibilityPermission == true)
             }
             .background(Palette.surface, in: RoundedRectangle(cornerRadius: 12))
@@ -84,7 +73,7 @@ struct ContentView: View {
                 Button { model.requestPermissions() } label: {
                     HStack(spacing: 10) {
                         if model.isCheckingPermissions { ProgressView().controlSize(.small) }
-                        Text(model.isCheckingPermissions ? model.l("正在检查权限…") : model.permissionButtonTitle)
+                        Text(model.isCheckingPermissions ? model.l("Checking permissions…") : model.permissionButtonTitle)
                             .font(.body.weight(.semibold))
                     }
                     .frame(maxWidth: .infinity).padding(.vertical, 7)
@@ -96,12 +85,12 @@ struct ContentView: View {
                     Text(error).font(.callout).foregroundStyle(Palette.accent)
                         .multilineTextAlignment(.center)
                 }
-                Text(model.l("在系统设置中开启 Olanzi，授权后自动进入。"))
+                Text(model.l("Enable Molanzi in System Settings to continue."))
                     .font(.callout).foregroundStyle(.secondary)
                     .multilineTextAlignment(.center).lineSpacing(4)
                 HStack(spacing: 6) {
-                    Text(model.l("列表中没有 Olanzi？")).foregroundStyle(.secondary)
-                    Button(model.l("显示 App 位置")) { model.revealApplication() }
+                    Text(model.l("Molanzi not listed?")).foregroundStyle(.secondary)
+                    Button(model.l("Show App Location")) { model.revealApplication() }
                         .buttonStyle(.plain).foregroundStyle(Palette.accent)
                 }.font(.callout)
             }
@@ -121,7 +110,7 @@ struct ContentView: View {
             Spacer(minLength: 16)
             HStack(spacing: 6) {
                 Image(systemName: !model.isCheckingPermissions && granted ? "checkmark.circle.fill" : "circle")
-                Text(model.l(model.isCheckingPermissions ? "检查中" : granted ? "已就绪" : "待开启"))
+                Text(model.l(model.isCheckingPermissions ? "Checking" : granted ? "Ready" : "Not enabled"))
             }
             .font(.callout)
             .foregroundStyle(!model.isCheckingPermissions && granted ? Palette.accent : Color.secondary)
@@ -140,6 +129,9 @@ struct ContentView: View {
                             keymap(availableHeight: viewport.size.height - 28,
                                    availableWidth: viewport.size.width - 48)
                         } else if model.page == 2 { LightingSettingsView(model: model) }
+                        else if model.page == 4 { ModelsView(model: model, store: model.localModels) }
+                        else if model.page == 3 { HistoryView(model: model, history: model.history, fixes: model.fixes) }
+                        else if model.page == 5 { MeetingsView(model: model, center: model.meetings) }
                         else { appSettings }
                     }
                     .padding(.horizontal, 24).padding(.vertical, model.page == 0 ? 14 : 20)
@@ -159,10 +151,10 @@ struct ContentView: View {
                         Image(systemName: "xmark").font(.system(size: 10, weight: .semibold))
                             .foregroundStyle(.secondary).frame(width: 20, height: 20)
                             .contentShape(Circle())
-                    }.buttonStyle(.plain).accessibilityLabel(model.l("关闭提示"))
+                    }.buttonStyle(.plain).accessibilityLabel(model.l("Dismiss message"))
                 }
                 .padding(.leading, 17).padding(.trailing, 12).padding(.vertical, 12)
-                // Capsule 的半径始终为高度的一半，左右是真正的半圆。
+                // A Capsule's radius is always half its height, so the ends are true semicircles.
                 .background(Palette.raised, in: Capsule(style: .circular))
                 .overlay(Capsule(style: .circular).stroke(.white.opacity(0.12), lineWidth: 1))
                 .shadow(color: .black.opacity(0.24), radius: 12, x: 0, y: 5)
@@ -173,52 +165,67 @@ struct ContentView: View {
         }
         .task(id: model.noticeID) {
             guard let id = model.noticeID, let message = model.notice else { return }
-            // 相同文案再次出现也从头计时；旧任务不能关闭后来出现的新提示。
+            // Restart the timer even when the same text reappears; an old task must not dismiss a newer toast.
             do { try await Task.sleep(for: .seconds(message.count > 45 ? 7 : 3.5)) }
             catch { return }
             guard model.noticeID == id else { return }
             withAnimation(.easeOut(duration: 0.18)) { model.notice = nil }
         }
     }
+    private func tabs(named: Bool) -> some View {
+        HStack(spacing: 4) {
+            ForEach(Array([(3, "text.quote", "History"), (5, "person.2.wave.2", "Meetings"), (0, "keyboard", "Keys"), (2, "lightbulb", "Lighting"), (4, "cpu", "Models"), (1, "gearshape", "Settings")].enumerated()), id: \.offset) { _, item in
+                Button { model.page = item.0 } label: {
+                    Group {
+                        if named { Label(model.l(item.2), systemImage: item.1) } else { Image(systemName: item.1) }
+                    }
+                    .font(.system(size: 14, weight: .medium)).lineLimit(1).fixedSize()
+                    .foregroundStyle(model.page == item.0 ? Palette.accent : Color.gray)
+                    .padding(.horizontal, 8).frame(height: 42)
+                    .contentShape(Rectangle())
+                }.buttonStyle(.plain).help(model.l(item.2)).accessibilityLabel(model.l(item.2))
+            }
+        }
+    }
     private var header: some View {
-        HStack(spacing: 24) {
+        HStack(spacing: 12) {
             HStack(spacing: 9) {
                 Image(systemName: "slider.horizontal.3").font(.title2).foregroundStyle(Palette.accent)
-                Text("OLANZI").font(.system(size: 17, weight: .bold, design: .rounded)).tracking(3)
+                Text("MOLANZI").font(.system(size: 17, weight: .bold, design: .rounded)).tracking(3).lineLimit(1).fixedSize()
             }
             Spacer()
-            ForEach(Array([(0, "keyboard", "键位"), (2, "lightbulb", "灯效"), (1, "gearshape", "设置")].enumerated()), id: \.offset) { _, item in
-                Button { model.page = item.0 } label: {
-                    Label(model.l(item.2), systemImage: item.1).font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(model.page == item.0 ? Palette.accent : Color.gray)
-                        .frame(width: 82, height: 42)
-                        .contentShape(Rectangle())
-                }.buttonStyle(.plain).accessibilityLabel(model.l(item.2))
+            // Names when they fit on one line, otherwise icons alone.
+            ViewThatFits(in: .horizontal) {
+                tabs(named: true)
+                tabs(named: false)
             }
             Spacer()
+            PauseButton(model: model)
             VStack(alignment: .trailing, spacing: 6) {
                 HStack(spacing: 7) {
-                    Circle().fill(model.device.heartbeatPausedForInactivity ? Color.orange : model.online ? Color.green.opacity(0.8) : Color.gray).frame(width: 6, height: 6)
-                    Text(model.device.heartbeatPausedForInactivity ? model.l("保活已暂停") : model.online ? model.l("已连接") : model.status).font(.system(size: 13)).help(model.status)
+                    Circle().fill(model.device.paused || model.device.heartbeatPausedForInactivity ? Color.orange : model.online ? Color.green.opacity(0.8) : Color.gray).frame(width: 6, height: 6)
+                    Text(model.device.paused ? "Paused" : model.device.heartbeatPausedForInactivity ? model.l("Keepalive paused") : model.online ? model.l("Connected") : model.status).font(.system(size: 13)).help(model.status)
                 }
                 Label(model.batteryText, systemImage: model.batterySymbol)
                     .font(.system(size: 14, weight: .medium).monospacedDigit())
                     .foregroundStyle(model.batteryLow ? Color.orange : Color.secondary)
                     .help(model.batteryHelp)
-                    .accessibilityLabel(model.lf("电池电量：%@", model.batteryText))
+                    .accessibilityLabel(model.lf("Battery: %@", model.batteryText))
             }.frame(minWidth: 150, alignment: .trailing)
         }.padding(.horizontal, 28).padding(.vertical, 13)
     }
     private func keymap(availableHeight: CGFloat, availableWidth: CGFloat) -> some View {
-        // 按窗口剩余空间放大设备区，并让按键区填满余下高度。
+        // Scale the device area to the window's free space and let the key area fill the remaining height.
         let scale = min(1.18, max(1, (availableHeight - 562) / 600 + 1), availableWidth / 702)
         let hardwareHeight = 218 * scale
         return VStack(alignment: .leading, spacing: 10) {
+            ProfileBar(model: model)
             layerEditor
             hardware.scaleEffect(scale).frame(height: hardwareHeight)
             Divider()
             gestureEditor
-            ActionPalette(model: model, minimumHeight: max(280, availableHeight - hardwareHeight - 115))
+            stageSelector
+            ActionPalette(model: model, minimumHeight: max(280, availableHeight - hardwareHeight - 167))
         }
     }
     private var layerEditor: some View {
@@ -233,6 +240,12 @@ struct ContentView: View {
                             .foregroundStyle(model.selectedLayer == id ? Palette.accent : Palette.text)
                             .background(model.selectedLayer == id ? Palette.raised : .clear,
                                         in: RoundedRectangle(cornerRadius: 5))
+                            .overlay(alignment: .bottom) {
+                                if (model.device.fn.activeLayers.last ?? 0) == id {
+                                    Capsule().fill(Color.green).frame(width: 18, height: 3).padding(.bottom, 2)
+                                        .accessibilityLabel("Active on the device")
+                                }
+                            }
                             .contentShape(Rectangle())
                     }.buttonStyle(.plain)
                         .disabled(!model.canEdit)
@@ -240,17 +253,17 @@ struct ContentView: View {
                         .accessibilityAddTraits(model.selectedLayer == id ? .isSelected : [])
                 }
             }.padding(4).background(Palette.surface, in: RoundedRectangle(cornerRadius: 8))
-                .help(model.l("编辑层仅用于预览；保存后按住 MO 键切层。"))
+                .help("Choose the layer to edit. After saving, click a layer key for one action, or hold it.")
             Spacer()
         }.buttonStyle(OlanziButtonStyle())
     }
     private var hardware: some View {
         HStack(alignment: .top, spacing: 22) {
             VStack(alignment: .trailing, spacing: 10) {
-                rotationControl(5, title: "左旋", symbol: "arrow.counterclockwise")
+                rotationControl(5, title: "Turn Left", symbol: "arrow.counterclockwise")
                     .frame(height: 40)
                 VStack(alignment: .leading, spacing: 10) {
-                    Label(model.l("旋钮按下"), systemImage: "hand.tap")
+                    Label(model.l("Knob Press"), systemImage: "hand.tap")
                         .font(.system(size: 14, weight: .medium))
                         .foregroundStyle(model.selected == 3 ? Palette.accent : Palette.text)
                     gestureAssignment(3)
@@ -261,7 +274,7 @@ struct ContentView: View {
             deviceBody.scaleEffect(0.5).frame(width: 58, height: 210)
                 .transformAnchorPreference(key: KnobAnchorKey.self, value: .bounds) { anchors, anchor in anchors[30] = anchor }
             VStack(alignment: .leading, spacing: 0) {
-                rotationControl(4, title: "右旋", symbol: "arrow.clockwise")
+                rotationControl(4, title: "Turn Right", symbol: "arrow.clockwise")
                     .padding(.leading, 28).frame(height: 40)
                 Spacer().frame(height: 2)
                 VStack(spacing: 4) {
@@ -285,7 +298,7 @@ struct ContentView: View {
                             let source = geometry[sourceAnchor]
                             let right = id == 4 || id >= 20
                             let control = id >= 20 ? id - 20 : id == 13 ? 3 : id
-                            // 先取通往旋钮中心的直线，再按统一留白基准截取可见线段。
+                            // Take the straight line toward the knob center, then trim the visible segment using a uniform inset.
                             let sourceX = right ? source.minX : source.maxX
                             let startX = sourceX + (right ? -10 : 10)
                             let endX = right ? device.maxX + 22 : device.minX - 22
@@ -309,14 +322,19 @@ struct ContentView: View {
             ForEach(AssignmentGesture.allCases) { gesture in
                 let selected = model.selected == index && model.gesture == gesture
                 let unset = model.action(index, gesture: gesture) == nil
-                let title = unset ? model.l("未设置") : assignmentTitle(index, gesture: gesture)
+                let title = unset ? model.l("Not set") : assignmentTitle(index, gesture: gesture)
                 Button {
                     model.selected = index
                     model.gesture = gesture
                 } label: {
                     VStack(spacing: 2) {
-                        Text(model.gestureTitle(gesture)).font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(selected ? Palette.accent : Color.secondary)
+                        HStack(spacing: 4) {
+                            Text(model.gestureTitle(gesture)).font(.system(size: 12, weight: .medium))
+                            if model.hooks(index: index, gesture: gesture) != nil {
+                                Image(systemName: "arrow.left.and.right").font(.system(size: 9, weight: .semibold))
+                                    .accessibilityLabel(model.l("Has before or after actions"))
+                            }
+                        }.foregroundStyle(selected ? Palette.accent : Color.secondary)
                         Group {
                             if model.isInherited(index, gesture: gesture) {
                                 Image(systemName: "arrowtriangle.down")
@@ -339,7 +357,7 @@ struct ContentView: View {
                 .buttonStyle(.plain).disabled(!model.canEdit || (gesture == .doublePress && model.isLayerSwitch(index)))
                 .help(gestureAssignmentHelp(index, gesture: gesture, title: model.label(index, gesture: gesture)))
                 .accessibilityLabel(model.controlName(index) + " · " + model.gestureTitle(gesture))
-                .accessibilityValue((model.isInherited(index, gesture: gesture) ? model.l("继承底层") : model.label(index, gesture: gesture)) + (selected ? model.l("，已选中") : ""))
+                .accessibilityValue((model.isInherited(index, gesture: gesture) ? model.l("Inherited") : model.label(index, gesture: gesture)) + (selected ? model.l(", selected") : ""))
             }
         }
         .padding(4).frame(height: 54)
@@ -354,14 +372,14 @@ struct ContentView: View {
     }
     private func assignmentTitle(_ index: Int, gesture: AssignmentGesture = .press) -> String {
         if case .library(let id) = model.assignedAction(index, gesture: gesture),
-           let item = model.libraryItems.first(where: { $0.id == id }), item.isMacro {
-            return "M\(item.slot)"
+           let item = model.libraryItems.first(where: { $0.id == id }), item.kind != "application" {
+            return LibraryActionKind.prefix(for: item) + "\(item.slot)"
         }
         return model.label(index, gesture: gesture)
     }
     private func gestureAssignmentHelp(_ index: Int, gesture: AssignmentGesture, title: String) -> String {
-        if model.isInherited(index, gesture: gesture) { return model.l("继承较低活动层的动作。") }
-        var help = model.lf("%@ · %@：%@", model.controlName(index), model.gestureTitle(gesture), title)
+        if model.isInherited(index, gesture: gesture) { return model.l("Inherit the action from lower active layers.") }
+        var help = model.lf("%@ · %@: %@", model.controlName(index), model.gestureTitle(gesture), title)
         if model.entries(index, gesture: gesture) != nil {
             help += " · " + model.actionBehaviorLabel(index: index, gesture: gesture)
         }
@@ -384,8 +402,8 @@ struct ContentView: View {
             .foregroundStyle(model.selected == index ? Palette.accent : Palette.text)
             .padding(.vertical, 4).contentShape(Rectangle())
         }.buttonStyle(.plain).disabled(!model.canEdit)
-            .help(model.isInherited(index) ? model.l("继承较低活动层的动作。") : model.controlName(index) + " · " + model.label(index))
-            .accessibilityLabel(model.l("旋钮" + title)).accessibilityValue(assignmentAccessibility(index))
+            .help(model.isInherited(index) ? model.l("Inherit the action from lower active layers.") : model.controlName(index) + " · " + model.label(index))
+            .accessibilityLabel(model.l("Knob" + title)).accessibilityValue(assignmentAccessibility(index))
             .anchorPreference(key: KnobAnchorKey.self, value: .bounds) { [index: $0] }
     }
     private func rotationIcon(_ symbol: String, selected: Bool) -> some View {
@@ -398,102 +416,154 @@ struct ContentView: View {
         HStack(spacing: 12) {
             Text(model.controlName(model.selected)).font(.system(size: 16, weight: .semibold))
             Image(systemName: "chevron.right").font(.system(size: 12)).foregroundStyle(.secondary)
-            Text(model.selected < 4 ? model.gestureTitle(model.gesture) : model.l("转动"))
+            Text(model.selected < 4 ? model.gestureTitle(model.gesture) : model.l("Rotation"))
                 .font(.system(size: 16)).foregroundStyle(Palette.accent)
             Spacer()
-            if model.entries(model.selected, gesture: model.gesture) != nil {
-                actionOptions
+            if !model.stageBehaviors.isEmpty { actionOptions }
+            if let hint = model.toggleHint { Text(hint).font(.callout).foregroundStyle(.secondary) }
+            Button { model.clearStage() } label: {
+                Label(model.l("Clear"), systemImage: "trash")
             }
+            .buttonStyle(OlanziButtonStyle(.secondary))
+            .disabled(!model.canClearStage)
+            .help(model.l(model.activeStage == .main ? "Clear this gesture's action and its before and after actions." : "Clear the action in this slot."))
+            .accessibilityLabel(model.l("Clear current action"))
             Button { showsGestureHelp.toggle() } label: {
                 Image(systemName: "questionmark.circle").font(.system(size: 18))
             }
             .buttonStyle(.plain).foregroundStyle(.secondary)
-            .accessibilityLabel(model.l("手势说明"))
+            .accessibilityLabel(model.l("Gesture help"))
             .popover(isPresented: $showsGestureHelp, arrowEdge: .top) {
                 VStack(alignment: .leading, spacing: 16) {
-                    Text(model.l("按键如何响应")).font(.headline)
+                    Text(model.l("How keys respond")).font(.headline)
                     if model.isLayerSwitch(model.selected) {
-                        Text(model.l("单击切层在按下时立即生效；长按动作达到设定时间后执行，松开时退出切层。"))
+                        Text("A click switches the layer for the next action, then returns. A second click takes it back. Holding the key keeps the layer until release.")
                     } else {
-                        Text(model.l("只设置单击且选择保持按住时，按下立即生效，松开释放。"))
-                        Text(model.l("单击、双击和长按决定何时触发；每个动作的按键输出可独立设置为保持按住、短按一次或连按指定次数。"))
+                        Text(model.l("With only a single press assigned in Hold mode, the action starts immediately and ends when you release the key."))
+                        Text(model.l("Single, double, and long press determine when an action triggers. Each keyboard action has independent hold, single-tap, or repeat output settings."))
                     }
                     if case .momentaryLayer = model.action(model.selected, gesture: .longPress) {
-                        Text(model.l("长按切层达到设定时间后启用，松开恢复；不会补发单击动作。"))
+                        Text(model.l("A long-press layer activates at its threshold and restores on release, without firing the primary action afterward."))
                     }
-                    Text(model.l("带叉圆角正方形表示不执行动作；双击和长按设为空时不参与手势判定。倒三角表示继承较低活动层的当前动作。"))
-                    Text(model.l("未配置的控件继承底层；多个层同时启用时，编号较大的层优先。"))
+                    Text(model.l("The rounded square with an X means no action; empty double and long presses are ignored during gesture recognition. The downward triangle inherits the current gesture from lower active layers."))
+                    Text(model.l("Unconfigured controls inherit lower active layers. Higher layer numbers take priority."))
                     if let hint = model.fnBehaviorHint { Text(hint).foregroundStyle(Palette.accent) }
                 }.font(.body).padding(24).frame(width: 360)
             }
         }
     }
+    /// Before, action and after slots; the selected slot is assigned from the shared palette below.
+    private var stageSelector: some View {
+        HStack(spacing: 8) {
+            ForEach(ActionStage.allCases) { stage in
+                if stage != .before {
+                    Image(systemName: "arrow.right").font(.system(size: 12)).foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                }
+                stageCard(stage)
+            }
+        }
+    }
+    private func stageCard(_ stage: ActionStage) -> some View {
+        let selected = model.activeStage == stage
+        let empty = model.stageIsEmpty(stage)
+        let enabled = model.canEdit && (stage == .main || model.canUseHooks)
+        let title: String
+        if empty { title = model.l(stage == .main ? "No action" : "Not set") }
+        else { title = model.actionLabel(model.stageAction(stage)) }
+        return Button { model.stage = stage } label: {
+            HStack(spacing: 10) {
+                Text(model.l(stage.rawValue)).font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(selected ? Palette.accent : Color.secondary)
+                Spacer(minLength: 4)
+                Text(title).font(.system(size: 13, weight: selected ? .semibold : .regular))
+                    .foregroundStyle(empty ? Color.secondary : selected ? Palette.accent : Palette.text)
+                    .lineLimit(1).truncationMode(.middle)
+            }
+            .padding(.horizontal, 12).frame(maxWidth: .infinity).frame(height: 38)
+            .background(selected ? Palette.raised : Palette.surface.opacity(0.65), in: RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(selected ? Palette.accent.opacity(0.6) : .clear, lineWidth: 1))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).disabled(!enabled).opacity(enabled ? 1 : 0.45)
+        .help(enabled ? stageCardHelp(stage) : model.l("Set the main action first. Layer switches do not support before or after actions."))
+        .accessibilityLabel(model.l(stage.rawValue)).accessibilityValue(title)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+    private func stageCardHelp(_ stage: ActionStage) -> String {
+        switch stage {
+        case .before: return model.l("The before action must succeed within 5 seconds or the main action is cancelled. Releasing early also cancels it.")
+        case .main: return model.l("The main action that runs when you press.")
+        case .after: return "Runs after the action has finished, also when the device disconnects or the Mac sleeps."
+        }
+    }
     private var actionOptions: some View {
         HStack(spacing: 10) {
             actionModeSelector
-            if model.actionBehavior() == .burst {
+            if model.stageBehavior == .burst {
                 HStack(spacing: 4) {
-                    Button { model.setActionTapCount(model.actionTapCount() - 1) } label: {
+                    Button { model.setStageTapCount(model.stageTapCount - 1) } label: {
                         Image(systemName: "minus")
                             .frame(width: 32, height: 32)
-                            // plain 样式的透明留白默认不响应；整个按钮格都应可点击。
+                            // Transparent padding in the plain style isn't hit-testable by default; the whole cell should be clickable.
                             .contentShape(Rectangle())
                     }
-                    .disabled(model.actionTapCount() <= 2)
-                    .accessibilityLabel(model.l("减少次数"))
-                    Text(model.lf("%d 次", model.actionTapCount()))
+                    .disabled(model.stageTapCount <= 2)
+                    .accessibilityLabel(model.l("Decrease count"))
+                    Text(model.lf("%d times", model.stageTapCount))
                         .font(.system(size: 14, weight: .medium)).monospacedDigit()
                         .fixedSize().frame(minWidth: 42)
-                        .accessibilityLabel(model.l("连按次数"))
-                        .accessibilityValue(model.lf("%d 次", model.actionTapCount()))
-                    Button { model.setActionTapCount(model.actionTapCount() + 1) } label: {
+                        .accessibilityLabel(model.l("Tap count"))
+                        .accessibilityValue(model.lf("%d times", model.stageTapCount))
+                    Button { model.setStageTapCount(model.stageTapCount + 1) } label: {
                         Image(systemName: "plus")
                             .frame(width: 32, height: 32)
                             .contentShape(Rectangle())
                     }
-                    .disabled(model.actionTapCount() >= 20)
-                    .accessibilityLabel(model.l("增加次数"))
+                    .disabled(model.stageTapCount >= 20)
+                    .accessibilityLabel(model.l("Increase count"))
                 }
                 .buttonStyle(.plain).padding(.horizontal, 5)
                 .background(Palette.surface, in: RoundedRectangle(cornerRadius: 6))
-                .help(model.l("连按次数：2–20 次。"))
+                .help(model.l("Tap count: 2–20."))
             }
         }.disabled(!model.canEdit)
     }
     private func actionModeTitle(_ behavior: LongPressBehavior) -> String {
         switch behavior {
-        case .hold: return model.l("保持按住")
-        case .tap: return model.l("短按一次")
-        case .burst: return model.l("连按")
+        case .hold: return model.l("Hold")
+        case .tap: return model.l(model.stageEntries == nil ? "Run once" : "Tap Once")
+        case .burst: return model.l("Repeat")
+        case .repeatWhileHeld: return model.l("Auto-repeat")
         }
     }
     private var actionModeSelector: some View {
         HStack(spacing: 2) {
-            ForEach(model.availableActionBehaviors, id: \.self) { behavior in
-                Button { model.setActionBehavior(behavior) } label: {
+            ForEach(model.stageBehaviors, id: \.self) { behavior in
+                Button { model.setStageBehavior(behavior) } label: {
                     Text(actionModeTitle(behavior))
-                        .font(.system(size: 14, weight: .medium))
+                        .font(.system(size: 14, weight: .medium)).lineLimit(1).minimumScaleFactor(0.75)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .foregroundStyle(model.actionBehavior() == behavior ? Palette.background : Palette.text)
-                        .background(model.actionBehavior() == behavior ? Palette.accent : .clear,
+                        .foregroundStyle(model.stageBehavior == behavior ? Palette.background : Palette.text)
+                        .background(model.stageBehavior == behavior ? Palette.accent : .clear,
                                     in: RoundedRectangle(cornerRadius: 5))
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityAddTraits(model.actionBehavior() == behavior ? .isSelected : [])
+                .accessibilityAddTraits(model.stageBehavior == behavior ? .isSelected : [])
             }
         }
-        .padding(3).frame(width: model.availableActionBehaviors.count == 3 ? 264 : 176, height: 32)
+        .padding(3).frame(width: CGFloat(model.stageBehaviors.count) * 94, height: 32)
         .background(Palette.surface, in: RoundedRectangle(cornerRadius: 7))
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(model.l("按键输出"))
-        .help(model.actionBehaviorHelp)
+        .accessibilityLabel(model.l("Key Output"))
+        .help(model.stageHelp)
     }
     private func assignmentAccessibility(_ index: Int) -> String {
-        if index >= 4 { return model.isInherited(index) ? model.l("继承底层") : model.label(index) }
+        if index >= 4 { return model.isInherited(index) ? model.l("Inherited") : model.label(index) }
         return AssignmentGesture.allCases.map { gesture in
-            model.lf("%@：%@", model.gestureTitle(gesture), model.isInherited(index, gesture: gesture) ? model.l("继承底层") : model.isEmptyAction(index, gesture: gesture) ? model.l("不执行动作") : model.label(index, gesture: gesture))
-        }.joined(separator: model.l("，"))
+            model.lf("%@: %@", model.gestureTitle(gesture), model.isInherited(index, gesture: gesture) ? model.l("Inherited") : model.isEmptyAction(index, gesture: gesture) ? model.l("No action") : model.label(index, gesture: gesture))
+        }.joined(separator: model.l(", "))
     }
     private var deviceBody: some View {
         ZStack(alignment: .top) {
@@ -519,7 +589,7 @@ struct ContentView: View {
                         Image(systemName: "dial.medium")
                             .font(.system(size: 28, weight: .light)).foregroundStyle(Color(white: 0.3))
                     }.frame(width: 96, height: 96)
-                }.buttonStyle(.plain).accessibilityLabel(model.l("旋钮按下"))
+                }.buttonStyle(.plain).accessibilityLabel(model.l("Knob Press"))
                     .anchorPreference(key: KnobAnchorKey.self, value: .bounds) { [3: $0] }
                     .accessibilityValue(assignmentAccessibility(3))
                     .help(model.controlName(3) + " · " + model.label(3))
@@ -545,9 +615,9 @@ struct ContentView: View {
             HStack {
                 Text("Vibe Key").font(.headline)
                 Spacer()
-                Button(model.l("刷新状态")) { model.refresh() }
+                Button(model.l("Refresh Status")) { model.refresh() }
                     .disabled(!model.device.connected || model.device.busy)
-                Button(model.l(model.device.connected ? "断开连接" : "连接设备")) {
+                Button(model.l(model.device.connected ? "Disconnect" : "Connect Device")) {
                     if model.device.connected { model.disconnect() } else { model.connect() }
                 }.disabled(model.device.busy)
             }
@@ -556,49 +626,49 @@ struct ContentView: View {
                 Label(model.batteryText, systemImage: model.batterySymbol)
                     .help(model.batteryHelp)
                 Spacer()
-                Label(model.l(model.device.heartbeatPausedForInactivity ? "因空闲已停止保活" : model.device.heartbeatEnabled ? "后台运行中" : "后台已暂停"),
+                Label(model.l(model.device.heartbeatPausedForInactivity ? "Keepalive stopped due to inactivity" : model.device.heartbeatEnabled ? "Running in Background" : "Background Service Paused"),
                       systemImage: "waveform.path.ecg")
-                    .help(model.l("关闭窗口后继续运行，退出应用时停止。"))
+                    .help(model.l("Keeps running when the window closes. Quitting the app stops it."))
             }.font(.body).foregroundStyle(.secondary)
             Divider()
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
-                    Label(model.l("保活"), systemImage: "waveform.path.ecg").font(.headline)
+                    Label(model.l("Keepalive"), systemImage: "waveform.path.ecg").font(.headline)
                     Spacer()
-                    Picker(model.l("空闲后停止保活"), selection: Binding(
+                    Picker(model.l("Stop keepalive after idle"), selection: Binding(
                         get: { model.heartbeatIdleMinutes },
                         set: { model.setHeartbeatIdleMinutes($0) })) {
                         ForEach(AppModel.heartbeatIdleMinutesOptions, id: \.self) { minutes in
-                            Text(minutes == 0 ? model.l("永不") : model.lf("%d 分钟", minutes)).tag(minutes)
+                            Text(minutes == 0 ? model.l("Never") : model.lf("%d minutes", minutes)).tag(minutes)
                         }
                     }.frame(width: 290)
-                    .accessibilityLabel(model.l("空闲后停止保活"))
-                    .help(model.l("按 Vibe Key 的按键和旋钮操作计算空闲时间，按住期间不会超时。"))
+                    .accessibilityLabel(model.l("Stop keepalive after idle"))
+                    .help(model.l("Idle time is based on Vibe Key button and knob activity. Held buttons prevent timeout."))
                 }
-                Text(model.l("停止保活时暂停 Layer、手势和宏；操作 Vibe Key 并松开后自动恢复，唤醒动作不补发。"))
+                Text(model.l("Pausing keepalive pauses layers, gestures, and macros. Use and release a Vibe Key control to resume automatically; the wake gesture is not replayed."))
                     .font(.callout).foregroundStyle(.secondary)
                 if model.device.heartbeatPausedForInactivity || model.device.controlHandoffFailed {
                     HStack {
-                        Label(model.l(model.device.heartbeatPausedForInactivity ? "因空闲已停止保活" : "心跳已暂停"), systemImage: "pause.circle").foregroundStyle(Palette.accent)
+                        Label(model.l(model.device.heartbeatPausedForInactivity ? "Keepalive stopped due to inactivity" : "Heartbeat Paused"), systemImage: "pause.circle").foregroundStyle(Palette.accent)
                         Spacer()
-                        Button(model.l("恢复保活")) { model.resumeHeartbeat() }
+                        Button(model.l("Resume keepalive")) { model.resumeHeartbeat() }
                             .disabled(model.device.busy)
-                            .help(model.l("有按住的按键时，松开后恢复。"))
+                            .help(model.l("Release any held buttons to resume."))
                     }
                 }
             }
             Divider()
             VStack(alignment: .leading, spacing: 10) {
-                Label(model.l("连接帮助"), systemImage: "questionmark.circle")
+                Label(model.l("Connection Help"), systemImage: "questionmark.circle")
                     .font(.headline).accessibilityAddTraits(.isHeader)
                 VStack(alignment: .leading, spacing: 10) {
-                    Text(model.l("插入 USB 接收器后会自动连接。设备未开机时，长按电源键开机。"))
-                    Text(model.l("如果其他工具占用设备，请先退出 Ulanzi Studio 或抓包程序。"))
+                    Text(model.l("Connect the USB receiver to connect automatically. If Vibe Key is powered off, press and hold its power key to turn it on."))
+                    Text(model.l("If another tool is using the device, quit Ulanzi Studio or the capture tool first."))
                     if !model.demo {
                         HStack(spacing: 12) {
                             Button(model.permissionButtonTitle) { model.requestPermissions() }
                                 .disabled(model.device.busy)
-                            Button(model.l("显示 App 位置")) { model.revealApplication() }
+                            Button(model.l("Show App Location")) { model.revealApplication() }
                         }
                     }
                 }.font(.body).frame(maxWidth: .infinity, alignment: .leading)
@@ -607,14 +677,14 @@ struct ContentView: View {
     }
     private var profiles: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(model.l("键位配置")).font(.headline)
+            Text(model.l("Key Profiles")).font(.headline)
             HStack {
-                TextField(model.l("配置名称"), text: $profileName).textFieldStyle(OlanziTextFieldStyle()).frame(maxWidth: 320)
-                Button(model.l("保存当前配置")) { model.saveProfile(name: profileName); profileName = "" }
+                TextField(model.l("Profile name"), text: $profileName).textFieldStyle(OlanziTextFieldStyle()).frame(maxWidth: 320)
+                Button(model.l("Save Current Profile")) { model.saveProfile(name: profileName); profileName = "" }
                     .disabled(profileName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !model.canEdit)
                 Spacer()
-                Button { model.importProfile() } label: { Label(model.l("导入…"), systemImage: "square.and.arrow.down") }
-                Button { model.exportProfile() } label: { Label(model.l("导出…"), systemImage: "square.and.arrow.up") }.disabled(!model.canEdit)
+                Button { model.importProfile() } label: { Label(model.l("Import…"), systemImage: "square.and.arrow.down") }
+                Button { model.exportProfile() } label: { Label(model.l("Export…"), systemImage: "square.and.arrow.up") }.disabled(!model.canEdit)
             }
             ForEach(model.profiles) { profile in
                 HStack {
@@ -623,14 +693,14 @@ struct ContentView: View {
                         Text(model.profileSummary(profile)).font(.body).foregroundStyle(.secondary)
                     }
                     Spacer()
-                    Button(model.l("载入")) { model.loadProfile(profile) }
-                    Button { model.removeProfile(profile.id) } label: { Image(systemName: "trash") }.help(model.l("删除配置"))
+                    Button(model.l("Load")) { model.loadProfile(profile) }
+                    Button { model.removeProfile(profile.id) } label: { Image(systemName: "trash") }.help(model.l("Delete Profile"))
                 }.padding(12).background(Palette.raised, in: RoundedRectangle(cornerRadius: 8))
             }
-            if model.profiles.isEmpty { Text(model.l("还没有保存的配置。")).foregroundStyle(.secondary).padding(.vertical, 6) }
+            if model.profiles.isEmpty { Text(model.l("No saved profiles yet.")).foregroundStyle(.secondary).padding(.vertical, 6) }
             HStack {
-                Button(model.l("载入默认键位")) { model.loadDefaults() }
-                Button(model.l("从设备键位导入")) { model.importDeviceBindings() }
+                Button(model.l("Load Default Keys")) { model.loadDefaults() }
+                Button(model.l("Import Device Keys")) { model.importDeviceBindings() }
                     .disabled(!model.online || model.device.busy || model.device.keys.count != 6)
             }
         }.padding(18).background(Palette.surface, in: RoundedRectangle(cornerRadius: 10))
@@ -642,29 +712,29 @@ struct ContentView: View {
                     .foregroundStyle(.orange).padding(.horizontal, 28).padding(.vertical, 10)
             }
             if let error = model.device.fn.error {
-                HStack { Image(systemName: "exclamationmark.circle"); Text(model.displayError(error)).font(.body); Spacer() }
+                HStack { Image(systemName: "exclamationmark.circle"); Text(DictationProgressView.brief(model.displayError(error))).font(.body); Spacer() }
                     .foregroundStyle(.orange).padding(.horizontal, 28).padding(.vertical, 10)
             }
             Divider()
-            if model.page != 2 {
+            if model.page < 2 {
             HStack(spacing: 15) {
                 if model.page == 1 {
                     Button { NSApp.terminate(nil) } label: {
                         Image(systemName: "power").foregroundStyle(.red)
                     }
                     .buttonStyle(OlanziButtonStyle())
-                    .help(model.l("退出 Olanzi"))
-                    .accessibilityLabel(model.l("退出 Olanzi"))
+                    .help(model.l("Quit Molanzi"))
+                    .accessibilityLabel(model.l("Quit Molanzi"))
                 }
                 if model.applying {
                     ProgressView().controlSize(.small)
-                    Text(model.l("正在保存…")).font(.body)
+                    Text(model.l("Saving…")).font(.body)
                 } else if model.hasDraft {
-                    Text(model.l("有未保存的更改")).font(.body).foregroundStyle(Palette.accent)
+                    Text(model.l("Unsaved changes")).font(.body).foregroundStyle(Palette.accent)
                 }
                 Spacer()
-                Button(model.l("撤销更改")) { model.discard() }.disabled(model.draft == nil || model.applying)
-                Button(model.l("保存到本机")) { model.apply() }.buttonStyle(OlanziButtonStyle(.primary))
+                Button(model.l("Discard Changes")) { model.discard() }.disabled(model.draft == nil || model.applying)
+                Button(model.l("Save to This Mac")) { model.apply() }.buttonStyle(OlanziButtonStyle(.primary))
                     .foregroundStyle(Palette.background).disabled(!model.hasDraft || !model.canEdit || model.device.busy || model.applying)
             }.controlSize(.large).padding(.horizontal, 28).padding(.vertical, 14)
             }
@@ -672,7 +742,7 @@ struct ContentView: View {
     }
 }
 
-/// 用实际控件边界连接旋钮，避免布局缩放后引导线与目标错位。
+/// Connects to the knob using the actual control bounds so the guide line stays on target when the layout scales.
 private struct KnobAnchorKey: PreferenceKey {
     static var defaultValue: [Int: Anchor<CGRect>] { [:] }
     static func reduce(value: inout [Int: Anchor<CGRect>], nextValue: () -> [Int: Anchor<CGRect>]) {

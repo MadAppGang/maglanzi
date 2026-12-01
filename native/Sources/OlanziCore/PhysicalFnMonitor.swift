@@ -2,7 +2,7 @@ import CoreGraphics
 import Foundation
 import OSLog
 
-/// 只按真实事件中发生变化的侧键更新状态，不从其它位继承合成修饰键的反馈。
+/// Updates state only from the side key that changed in a real event; never inherits feedback from synthesized modifier keys via other bits.
 struct PhysicalModifierState {
     private var held = Set<Int64>()
     var pressed: Bool { held.contains(63) }
@@ -32,7 +32,7 @@ struct PhysicalModifierState {
 
     mutating func resetAfterInterruption() { held.removeAll() }
 
-    /// 失活时清除可能漏掉松开事件的缓存；不能让旧 true 永久污染后续动作。
+    /// On deactivation, clear a cache that may have missed a release, so a stale true cannot taint later actions.
     @discardableResult
     mutating func receive(type: CGEventType, sourcePID: Int64,
                           keyCode: Int64, flags: CGEventFlags) -> Bool {
@@ -48,15 +48,15 @@ struct PhysicalModifierState {
     }
 }
 
-// 兼容旧的纯 Fn 状态测试；生产逻辑已统一跟踪全部真实修饰键。
+// Compatibility with the old Fn-only state tests; production logic now tracks all real modifier keys.
 typealias PhysicalFnState = PhysicalModifierState
 
 private struct PhysicalFnMonitorError: LocalizedError {
     let detail: String
-    var errorDescription: String? { "无法监听真实 Fn 状态：" + detail }
+    var errorDescription: String? { "Could not monitor physical Fn state: " + detail }
 }
 
-/// 仅由设备工作线程使用；首次读取必须先于本 App 的第一条合成事件。
+/// Used only by the device worker thread; the first read must come before this app's first synthesized event.
 final class PhysicalFnMonitor {
     private let log = Logger(subsystem: "com.mrcroxx.olanzi", category: "physical-fn")
     private var state = PhysicalModifierState()
@@ -79,15 +79,15 @@ final class PhysicalFnMonitor {
     func modifierFlags() throws -> CGEventFlags {
         if tap == nil { try start() }
         guard let tap, CFMachPortIsValid(tap) else {
-            throw PhysicalFnMonitorError(detail: "监听端口已失效。")
+            throw PhysicalFnMonitorError(detail: "The monitoring port is no longer valid.")
         }
         if !CGEvent.tapIsEnabled(tap: tap) {
             state.resetAfterInterruption()
-            log.warning("修饰键监听中断，已清除缓存并重新启用。")
+            log.warning("Modifier key monitor was interrupted; cleared the cache and re-enabled it.")
             CGEvent.tapEnable(tap: tap, enable: true)
         }
         guard CGEvent.tapIsEnabled(tap: tap) else {
-            throw PhysicalFnMonitorError(detail: "监听已暂停，请检查输入监控权限。")
+            throw PhysicalFnMonitorError(detail: "Monitoring is paused. Check Input Monitoring permission.")
         }
         return state.flags
     }
@@ -103,15 +103,15 @@ final class PhysicalFnMonitor {
                 monitor.receive(type: type, event: event)
                 return Unmanaged.passUnretained(event)
             }, userInfo: Unmanaged.passUnretained(self).toOpaque()) else {
-            throw PhysicalFnMonitorError(detail: "不能创建修饰键监听，请检查输入监控权限。")
+            throw PhysicalFnMonitorError(detail: "Could not create the modifier monitor. Check Input Monitoring permission.")
         }
         guard CFMachPortIsValid(newTap), CGEvent.tapIsEnabled(tap: newTap),
               let newSource = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, newTap, 0),
               let currentLoop = CFRunLoopGetCurrent() else {
             CFMachPortInvalidate(newTap)
-            throw PhysicalFnMonitorError(detail: "不能启动修饰键监听。")
+            throw PhysicalFnMonitorError(detail: "Could not start the modifier monitor.")
         }
-        // 旧进程留下的合成修饰键也会污染初始状态；只信任本次监听到的真实侧键变化。
+        // Synthesized modifier keys left by an old process can also taint the initial state; trust only real side-key changes seen by this monitor.
         tap = newTap
         source = newSource
         runLoop = currentLoop
@@ -121,16 +121,16 @@ final class PhysicalFnMonitor {
     private func receive(type: CGEventType, event: CGEvent) {
         let sourcePID = event.getIntegerValueField(.eventSourceUnixProcessID)
         let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
-        // 仅诊断修饰键的来源与状态，不读取普通按键内容。
+        // Diagnoses only the source and state of modifier keys, never normal key content.
         if type == .flagsChanged, keyCode == 63 {
-            log.debug("Fn 来源 PID=\(sourcePID, privacy: .public)，按住=\(event.flags.contains(.maskSecondaryFn))")
+            log.debug("Fn source PID=\(sourcePID, privacy: .public), held=\(event.flags.contains(.maskSecondaryFn))")
         } else if type == .flagsChanged, PhysicalModifierState.isModifier(keyCode) {
-            log.debug("修饰键来源 PID=\(sourcePID, privacy: .public)，键码=\(keyCode, privacy: .public)，标志=\(event.flags.rawValue, privacy: .public)")
+            log.debug("Modifier key source PID=\(sourcePID, privacy: .public), key code=\(keyCode, privacy: .public), flags=\(event.flags.rawValue, privacy: .public)")
         }
         let shouldEnable = state.receive(
             type: type, sourcePID: sourcePID, keyCode: keyCode, flags: event.flags)
         if shouldEnable, let tap {
-            log.warning("修饰键监听中断，已清除缓存并重新启用。")
+            log.warning("Modifier key monitor was interrupted; cleared the cache and re-enabled it.")
             CGEvent.tapEnable(tap: tap, enable: true)
         }
     }

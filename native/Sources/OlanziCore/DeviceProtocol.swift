@@ -9,16 +9,16 @@ public enum DeviceProtocolError: Error, LocalizedError, Equatable {
 
     public var errorDescription: String? {
         switch self {
-        case .invalidFrame: return "设备报文格式无效。"
-        case .invalidEntries: return "按键配置回复不完整或格式无效。"
-        case .invalidControl: return "只能修改设备上的六个控件。"
-        case .unsupportedKey: return "此键码尚未支持。"
+        case .invalidFrame: return "The device response is invalid."
+        case .invalidEntries: return "The key configuration response is incomplete or invalid."
+        case .invalidControl: return "Only the six device controls can be changed."
+        case .unsupportedKey: return "This key code is not supported yet."
         case .message(let message): return message
         }
     }
 }
 
-/// AU05 基础协议；指示灯字段见 DeviceLighting，不包含 OTA 等未支持的写命令。
+/// The AU05 base protocol; indicator light fields are in DeviceLighting. Unsupported write commands such as OTA are not included.
 public enum DeviceProtocol {
     public static let vendorID = 0xFFF1
     public static let productID = 0x00DD
@@ -26,7 +26,7 @@ public enum DeviceProtocol {
     public static let reportID: UInt8 = 0x55
     public static let defaultCodes: [UInt8] = [0x01, 0x28, 0x29, 0x46, 0x4F, 0x2A]
     public static let heartbeat: [UInt8] = [0x06, 0x01, 0x23, 0x00, 0x01]
-    /// VibeKey Lite 的主机接管协议；与设备本体在线查询独立。
+    /// VibeKey Lite's host takeover protocol; independent of the device online query.
     public static func softwareOnline(_ online: Bool) -> [UInt8] {
         [0x01, 0x01, 0x10, 0x00, online ? 0x03 : 0x00]
     }
@@ -40,7 +40,7 @@ public enum DeviceProtocol {
             || (0x68...0x73).contains(code) || (0xE0...0xE7).contains(code)
     }
 
-    /// 分组按小端字节序解释，所有加减都显式采用 UInt32 溢出语义。
+    /// Blocks are read as little-endian, and all arithmetic uses explicit UInt32 overflow semantics.
     public static func teaEncrypt(_ bytes: [UInt8]) -> [UInt8] { tea(bytes, decrypt: false) }
     public static func teaDecrypt(_ bytes: [UInt8]) -> [UInt8] { tea(bytes, decrypt: true) }
 
@@ -79,7 +79,7 @@ public enum DeviceProtocol {
         return [reportID] + teaEncrypt(plaintext).prefix(63)
     }
 
-    /// 只解密完整的七个分组，绝不把最后七个填充字节作为协议字段。
+    /// Decrypts only the seven full blocks; never treats the last seven padding bytes as protocol fields.
     public static func decodeReport(reportID id: UInt32, bytes: [UInt8]) -> [UInt8]? {
         guard id == UInt32(reportID) else { return nil }
         let payload: [UInt8]
@@ -128,8 +128,8 @@ public enum DeviceProtocol {
         frame.count >= 4 && frame[0] & 0x1F == 1 && Array(frame[1...3]) == [1, 2, 0x11]
     }
 
-    /// Studio 的解析器将电压、电量分别读作小端 UInt16，充电状态位于整帧偏移 10。
-    /// 只接受确认过的范围；不把未知值夹成满电，也不猜测其余状态位。
+    /// Studio's parser reads voltage and battery as little-endian UInt16 each; charging state is at frame offset 10.
+    /// Accepts only confirmed ranges; does not clamp unknown values to full battery or guess the other status bits.
     public static func parseBattery(_ frame: [UInt8]) throws -> DeviceBattery {
         guard matchesBatteryReply(frame), frame.count >= 8 else { throw DeviceProtocolError.invalidFrame }
         let millivolts = Int(frame[4]) | Int(frame[5]) << 8

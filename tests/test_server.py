@@ -1,4 +1,4 @@
-"""真实本机 HTTP 服务的同源保护与演示工作流验证。"""
+"""Same-origin protection and demo workflow tests against the real local HTTP service."""
 import http.client
 import json
 import tempfile

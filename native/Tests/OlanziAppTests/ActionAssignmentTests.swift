@@ -2,7 +2,7 @@ import XCTest
 import OlanziCore
 @testable import OlanziApp
 
-/// 只操作演示模型与快照，不启动设备服务或切换真实应用。
+/// Works only on the demo model and snapshots; never starts the device service or switches real apps.
 @MainActor
 final class ActionAssignmentTests: XCTestCase {
     private let target = ApplicationTarget(bundleIdentifier: "com.openai.codex",
@@ -17,7 +17,7 @@ final class ActionAssignmentTests: XCTestCase {
     }
 
     private func initializedModel() -> AppModel {
-        let model = AppModel(demo: true, language: .simplifiedChinese)
+        let model = AppModel(demo: true)
         var snapshot = DeviceSnapshot()
         snapshot.demo = true
         snapshot.hostKeymap = .defaultKeymap
@@ -98,15 +98,15 @@ final class ActionAssignmentTests: XCTestCase {
         XCTAssertTrue(model.assignAction(actions[1], index: 1, gesture: .press))
         XCTAssertTrue(model.assignAction(actions[0], index: 2, gesture: .doublePress))
         XCTAssertTrue(model.assignAction(actions[1], index: 2, gesture: .longPress))
-        XCTAssertEqual(model.label(0), "切换到 Codex")
-        XCTAssertEqual(model.label(1), "宏 · 3 步")
-        XCTAssertEqual(model.extendedLabel(2), "双击 切换到 Codex · 长按 宏 · 3 步")
-        let summary = model.profileSummary(HostProfile(name: "测试", keymap: try XCTUnwrap(model.keymap)))
-        XCTAssertTrue(summary.contains("切换到 Codex"))
-        XCTAssertTrue(summary.contains("宏 · 3 步"))
-        XCTAssertTrue(summary.contains("双击"))
-        XCTAssertTrue(summary.contains("长按"))
-        XCTAssertFalse(summary.contains("关闭"))
+        XCTAssertEqual(model.label(0), "Switch to Codex")
+        XCTAssertEqual(model.label(1), "Macro · 3 steps")
+        XCTAssertEqual(model.extendedLabel(2), "Double: Switch to Codex · Long press: Macro · 3 steps")
+        let summary = model.profileSummary(HostProfile(name: "Test", keymap: try XCTUnwrap(model.keymap)))
+        XCTAssertTrue(summary.contains("Switch to Codex"))
+        XCTAssertTrue(summary.contains("Macro · 3 steps"))
+        XCTAssertTrue(summary.contains("Double"))
+        XCTAssertTrue(summary.contains("Long press"))
+        XCTAssertFalse(summary.contains("Off"))
         XCTAssertNil(model.code(0))
         XCTAssertNil(model.code(1))
         XCTAssertNil(model.fnBehaviorHint)
@@ -119,11 +119,11 @@ final class ActionAssignmentTests: XCTestCase {
         XCTAssertTrue(model.assignAction(actions[0], index: 1, gesture: .longPress))
         XCTAssertTrue(model.assignAction(actions[1], index: 5, gesture: .press))
         let draft = try XCTUnwrap(model.draft)
-        model.saveProfile(name: "Codex 工作流")
+        model.saveProfile(name: "Codex workflow")
         let profile = try XCTUnwrap(model.profiles.first)
         let decoded = try HostProfile.decode(data: JSONEncoder().encode(profile))
         XCTAssertEqual(decoded.id, profile.id)
-        XCTAssertEqual(decoded.name, "Codex 工作流")
+        XCTAssertEqual(decoded.name, "Codex workflow")
         XCTAssertEqual(decoded.keymap.version, 2)
         XCTAssertEqual(decoded.keymap.controls, draft.controls)
         XCTAssertEqual(decoded.keymap.doublePressWindow, draft.doublePressWindow)

@@ -1,4 +1,5 @@
 2026-09-22 — Command modifier feedback preceding intermittent Fn failure
+Chinese text in the original output has been translated to English; timestamps, values and hex are unchanged.
 Source: /tmp/olanzi-fn-intermittent.log, selected physical-fn, device-input, and emitter lines only.
 No deviceSn, flashId, or device-identity frames are included.
 
@@ -14,21 +15,21 @@ those successes did not establish that the intermittent fault was absent.
 The failure excerpt records the reproduced defect; post-fix observations follow separately below.
 
 Physical Fn sample (unchanged; one PID 0 press/release pair, not all keyboard overlap scenarios):
-2026-09-22 00:42:57.526 Db Olanzi[21888:1ff25c0] [com.mrcroxx.olanzi:physical-fn] Fn 来源 PID=0，按住=true
-2026-09-22 00:42:59.432 Db Olanzi[21888:1ff25c0] [com.mrcroxx.olanzi:physical-fn] Fn 来源 PID=0，按住=false
+2026-09-22 00:42:57.526 Db Olanzi[21888:1ff25c0] [com.mrcroxx.olanzi:physical-fn] Fn source PID=0, held=true
+2026-09-22 00:42:59.432 Db Olanzi[21888:1ff25c0] [com.mrcroxx.olanzi:physical-fn] Fn source PID=0, held=false
 
 Failure excerpt (unchanged):
-2026-09-22 00:45:18.552 Db Olanzi[21888:1ff25c0] [com.mrcroxx.olanzi:device-input] AU05 厂商按键：控件=1，按下=true
-2026-09-22 00:45:18.621 Db Olanzi[21888:1ff25c0] [com.mrcroxx.olanzi:device-input] AU05 厂商按键：控件=1，按下=false
-2026-09-22 00:45:18.701 Db Olanzi[21888:1ff25c0] [com.mrcroxx.olanzi:device-input] AU05 厂商按键：控件=1，按下=true
-2026-09-22 00:45:18.765 Db Olanzi[21888:1ff25c0] [com.mrcroxx.olanzi:device-input] AU05 厂商按键：控件=1，按下=false
+2026-09-22 00:45:18.552 Db Olanzi[21888:1ff25c0] [com.mrcroxx.olanzi:device-input] AU05 vendor key: control=1, pressed=true
+2026-09-22 00:45:18.621 Db Olanzi[21888:1ff25c0] [com.mrcroxx.olanzi:device-input] AU05 vendor key: control=1, pressed=false
+2026-09-22 00:45:18.701 Db Olanzi[21888:1ff25c0] [com.mrcroxx.olanzi:device-input] AU05 vendor key: control=1, pressed=true
+2026-09-22 00:45:18.765 Db Olanzi[21888:1ff25c0] [com.mrcroxx.olanzi:device-input] AU05 vendor key: control=1, pressed=false
 2026-09-22 00:45:18.767 Db Olanzi[21888:1ff25c0] [com.mrcroxx.olanzi:emitter] type=12 keycode=55 flags=537919496
 2026-09-22 00:45:18.767 Db Olanzi[21888:1ff25c0] [com.mrcroxx.olanzi:emitter] type=10 keycode=36 flags=537919496
 2026-09-22 00:45:18.767 Db Olanzi[21888:1ff25c0] [com.mrcroxx.olanzi:emitter] type=11 keycode=36 flags=537919496
 2026-09-22 00:45:18.768 Db Olanzi[21888:1ff25c0] [com.mrcroxx.olanzi:emitter] type=12 keycode=55 flags=537919496
-2026-09-22 00:45:20.674 Db Olanzi[21888:1ff25c0] [com.mrcroxx.olanzi:device-input] AU05 厂商按键：控件=0，按下=true
+2026-09-22 00:45:20.674 Db Olanzi[21888:1ff25c0] [com.mrcroxx.olanzi:device-input] AU05 vendor key: control=0, pressed=true
 2026-09-22 00:45:20.675 Db Olanzi[21888:1ff25c0] [com.mrcroxx.olanzi:emitter] type=12 keycode=63 flags=546308104
-2026-09-22 00:45:22.467 Db Olanzi[21888:1ff25c0] [com.mrcroxx.olanzi:device-input] AU05 厂商按键：控件=0，按下=false
+2026-09-22 00:45:22.467 Db Olanzi[21888:1ff25c0] [com.mrcroxx.olanzi:device-input] AU05 vendor key: control=0, pressed=false
 2026-09-22 00:45:22.467 Db Olanzi[21888:1ff25c0] [com.mrcroxx.olanzi:emitter] type=12 keycode=63 flags=537919496
 
 Post-fix verification — process 28468, two Command+Enter then AU05 Fn trials
@@ -36,7 +37,7 @@ Post-fix verification — process 28468, two Command+Enter then AU05 Fn trials
 Both subsequent Fn down events are 545259520 = 0x20800000; Fn up returns to
 536870912 = 0x20000000, with no residual Command bit.
 Emitter down/up intervals are about 1.1 s and 0.87 s, not two-second holds.
-User observation after these two trials: 没问题！
+User observation after these two trials: No problem!
 This confirms these two trials, not all keyboard-overlap or interruption scenarios.
 The last two lines separately observe a physical right Shift (PID 0, keycode 60)
 press/release pair. They do not establish overlapping use with AU05 actions.
@@ -47,17 +48,17 @@ Post-fix excerpt (unchanged):
 2026-09-22 00:57:00.822 Db Olanzi[28468:1ffb79d] [com.mrcroxx.olanzi:emitter] type=10 keycode=36 flags=537919496
 2026-09-22 00:57:00.841 Db Olanzi[28468:1ffb79d] [com.mrcroxx.olanzi:emitter] type=11 keycode=36 flags=537919496
 2026-09-22 00:57:00.841 Db Olanzi[28468:1ffb79d] [com.mrcroxx.olanzi:emitter] type=12 keycode=55 flags=536870912
-2026-09-22 00:57:02.113 Db Olanzi[28468:1ffb79d] [com.mrcroxx.olanzi:device-input] AU05 厂商按键：控件=0，按下=true
+2026-09-22 00:57:02.113 Db Olanzi[28468:1ffb79d] [com.mrcroxx.olanzi:device-input] AU05 vendor key: control=0, pressed=true
 2026-09-22 00:57:02.114 Db Olanzi[28468:1ffb79d] [com.mrcroxx.olanzi:emitter] type=12 keycode=63 flags=545259520
-2026-09-22 00:57:03.237 Db Olanzi[28468:1ffb79d] [com.mrcroxx.olanzi:device-input] AU05 厂商按键：控件=0，按下=false
+2026-09-22 00:57:03.237 Db Olanzi[28468:1ffb79d] [com.mrcroxx.olanzi:device-input] AU05 vendor key: control=0, pressed=false
 2026-09-22 00:57:03.241 Db Olanzi[28468:1ffb79d] [com.mrcroxx.olanzi:emitter] type=12 keycode=63 flags=536870912
 2026-09-22 00:57:05.016 Db Olanzi[28468:1ffb79d] [com.mrcroxx.olanzi:emitter] type=12 keycode=55 flags=537919496
 2026-09-22 00:57:05.016 Db Olanzi[28468:1ffb79d] [com.mrcroxx.olanzi:emitter] type=10 keycode=36 flags=537919496
 2026-09-22 00:57:05.023 Db Olanzi[28468:1ffb79d] [com.mrcroxx.olanzi:emitter] type=11 keycode=36 flags=537919496
 2026-09-22 00:57:05.026 Db Olanzi[28468:1ffb79d] [com.mrcroxx.olanzi:emitter] type=12 keycode=55 flags=536870912
-2026-09-22 00:57:06.149 Db Olanzi[28468:1ffb79d] [com.mrcroxx.olanzi:device-input] AU05 厂商按键：控件=0，按下=true
+2026-09-22 00:57:06.149 Db Olanzi[28468:1ffb79d] [com.mrcroxx.olanzi:device-input] AU05 vendor key: control=0, pressed=true
 2026-09-22 00:57:06.151 Db Olanzi[28468:1ffb79d] [com.mrcroxx.olanzi:emitter] type=12 keycode=63 flags=545259520
-2026-09-22 00:57:07.024 Db Olanzi[28468:1ffb79d] [com.mrcroxx.olanzi:device-input] AU05 厂商按键：控件=0，按下=false
+2026-09-22 00:57:07.024 Db Olanzi[28468:1ffb79d] [com.mrcroxx.olanzi:device-input] AU05 vendor key: control=0, pressed=false
 2026-09-22 00:57:07.024 Db Olanzi[28468:1ffb79d] [com.mrcroxx.olanzi:emitter] type=12 keycode=63 flags=536870912
-2026-09-22 00:57:10.185 Db Olanzi[28468:1ffb79d] [com.mrcroxx.olanzi:physical-fn] 修饰键来源 PID=0，键码=60，标志=131332
-2026-09-22 00:57:10.404 Db Olanzi[28468:1ffb79d] [com.mrcroxx.olanzi:physical-fn] 修饰键来源 PID=0，键码=60，标志=256
+2026-09-22 00:57:10.185 Db Olanzi[28468:1ffb79d] [com.mrcroxx.olanzi:physical-fn] modifier source PID=0, keycode=60, flags=131332
+2026-09-22 00:57:10.404 Db Olanzi[28468:1ffb79d] [com.mrcroxx.olanzi:physical-fn] modifier source PID=0, keycode=60, flags=256

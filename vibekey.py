@@ -1,33 +1,35 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-vibekey — 在终端里监控 / 操作 Ulanzi Vibe Key（AU05）。
+vibekey — monitor and operate the Ulanzi Vibe Key (AU05) from a terminal.
 
-亮点
-----
-* 纯 Python 3 标准库，**零第三方依赖**，不依赖 Ulanzi Studio 的任何文件。
-* 直接走 macOS IOKit HID —— **退出甚至卸载 Studio 后照样能用**。
-* **内置 TEA 解密**，能读懂厂商通道（Report ID 0x55）的私有报文。
+Highlights
+----------
+* Pure Python 3 standard library, **no third-party dependencies**, and no Ulanzi Studio files.
+* Talks to macOS IOKit HID directly — **works after quitting or even uninstalling Studio**.
+* **Built-in TEA decryption** reads the private reports on the vendor channel (Report ID 0x55).
 
-协议速查（逆向自 kwdm.dylib）
----------------------------
-* 报文 = [0x55][63 字节密文]
-* 加密 = **TEA / ECB / 8 字节分组 / 32 轮**，密钥 16 字节（见 KEY）
-* 64 字节明文分组，但 HID 报文含 report ID 只有 64 字节 ⇒ 只发出前 63 字节
-  ⇒ 解密时只能解 **7 个分组（56 字节）**，末 7 字节是固定填充
-* 帧头 `cmd = frame[0] & 0x1F`
-* 命令字：0x01 设备消息 / 0x06 USB 消息 / 0x0B 通知 / 0x1E dongle 升级 / 0x1F 设备升级 …
+Protocol cheat sheet (reverse engineered from kwdm.dylib)
+---------------------------------------------------------
+* Report = [0x55][63 bytes of ciphertext]
+* Encryption = **TEA / ECB / 8-byte blocks / 32 rounds**, 16-byte key (see KEY)
+* The plaintext is 64 bytes, but a HID report including the report ID is only 64 bytes
+  ⇒ only the first 63 bytes are sent
+  ⇒ decryption covers only **7 blocks (56 bytes)**; the last 7 bytes are fixed padding
+* Frame header `cmd = frame[0] & 0x1F`
+* Commands: 0x01 device message / 0x06 USB message / 0x0B notice / 0x1E dongle upgrade / 0x1F device upgrade …
 
-用法
-----
-    python3 vibekey.py                # 监控（Ctrl-C 退出）
-    python3 vibekey.py --learn        # 学习模式：多打印原始字节
-    python3 vibekey.py --list         # 列出设备接口
-    python3 vibekey.py -t 30          # 只跑 30 秒
+Usage
+-----
+    python3 vibekey.py                # monitor (Ctrl-C to quit)
+    python3 vibekey.py --learn        # learn mode: also print raw bytes
+    python3 vibekey.py --list         # list device interfaces
+    python3 vibekey.py -t 30          # run for 30 seconds only
     python3 vibekey.py --no-color
 
-⚠️ Vibe Key 的按键是**设备固件直接发标准 USB 键盘报文**的，
-   运行本程序时按键会真的注入当前焦点窗口，建议保持本终端在前台。
+⚠️ The Vibe Key's keys are **sent by the device firmware as standard USB keyboard reports**,
+   so while this program runs, key presses really are injected into the focused window.
+   Keep this terminal in the foreground.
 """
 
 from __future__ import annotations
@@ -44,7 +46,7 @@ import time
 from datetime import datetime
 
 # ==========================================================================
-# 1. TEA 解密（逆向自 kwdm.dylib：_encode/_decode @0x27790/0x277f4）
+# 1. TEA decryption (reverse engineered from kwdm.dylib: _encode/_decode @0x27790/0x277f4)
 # ==========================================================================
 
 M32 = 0xFFFFFFFF
@@ -63,7 +65,7 @@ def _dec_block(v0, v1, k=_K, rounds=32):
 
 
 def tea_decrypt(data: bytes) -> bytes:
-    """ECB 解密整个缓冲区；只处理 floor(len/8) 个完整分组，尾部原样保留。"""
+    """ECB-decrypt the whole buffer; only floor(len/8) full blocks are processed, the tail is kept as is."""
     b = bytearray(data)
     for i in range(len(b) >> 3):
         struct.pack_into("<2I", b, i * 8, *_dec_block(*struct.unpack_from("<2I", b, i * 8)))
@@ -86,114 +88,114 @@ def tea_encrypt(data: bytes) -> bytes:
     return bytes(b)
 
 
-# 自检：零分组的密文应当等于那个"神秘固定尾串"
-assert tea_decrypt(bytes.fromhex("3890c499a360aaad")) == bytes(8), "TEA 自检失败"
+# Self-test: the ciphertext of an all-zero block must equal the "mysterious fixed tail"
+assert tea_decrypt(bytes.fromhex("3890c499a360aaad")) == bytes(8), "TEA self-test failed"
 
 # ==========================================================================
-# 2. 协议表
+# 2. Protocol tables
 # ==========================================================================
 
 CMD_NAMES = {
-    0x01: "设备消息", 0x06: "USB消息", 0x0B: "通知", 0x0C: "BLE短音频",
-    0x0D: "BLE长音频", 0x0E: "USB音频", 0x15: "上传图片",
-    0x1E: "dongle升级", 0x1F: "设备升级",
+    0x01: "device message", 0x06: "USB message", 0x0B: "notice", 0x0C: "BLE short audio",
+    0x0D: "BLE long audio", 0x0E: "USB audio", 0x15: "upload image",
+    0x1E: "dongle upgrade", 0x1F: "device upgrade",
 }
 
-# 通知（cmd 0x0B）子类型
+# Notice (cmd 0x0B) subtypes
 NOTICE_NAMES = {
-    0x0B: "通知B", 0x0D: "通知D", 0x7B: "心跳",
+    0x0B: "notice B", 0x0D: "notice D", 0x7B: "heartbeat",
 }
 
-# 完整命令表：(frame[1] 的低 4 位 = grp, frame[2] = opcode) -> 名称
-# 逆向自 kwdm.dylib 全部 +[MessageHelper ...] 构造函数，共 ~85 条
+# Full command table: (low 4 bits of frame[1] = grp, frame[2] = opcode) -> name
+# Reverse engineered from every +[MessageHelper ...] constructor in kwdm.dylib, ~85 in total
 OP_TABLE = {
-    (0x02, 0x03): "dongle 版本",      (0x02, 0x05): "dongle 鉴权",
-    (0x02, 0x0B): "dongle flashId",   (0x02, 0x81): "dongle SN",
-    (0x03, 0x0A): "设备在线状态",      (0x08, 0x02): "充电状态",
-    (0x01, 0x02): "电量",             (0x01, 0x0A): "设备 UUID",
-    (0x01, 0x0B): "设备 SN",          (0x01, 0x0C): "设备重启",
-    (0x01, 0x0D): "待机状态",          (0x01, 0x2A): "麦克风开关",
-    (0x01, 0x2C): "待机时间",          (0x01, 0x34): "旋钮开关",
-    (0x01, 0x41): "硬件版本",          (0x01, 0x42): "休眠时间",
-    (0x01, 0x43): "DialMini 灯效",    (0x01, 0x90): "麦克风降噪等级",
-    (0x01, 0xFA): "MAC 地址",
-    (0x04, 0x04): "固件版本",          (0x04, 0x0B): "设备 flashId",
-    (0x06, 0x0D): "回报率",            (0x06, 0x10): "按键功能",
-    (0x06, 0x11): "LED 效果",          (0x06, 0x12): "DPI",
-    (0x06, 0x13): "全部 DPI",          (0x06, 0x20): "亮度",
-    (0x06, 0x21): "AI 按钮功能",       (0x06, 0x22): "息屏时间",
-    (0x06, 0x24): "麦克风UI闪烁",      (0x06, 0x26): "dongle 重启",
-    (0x06, 0x31): "全部按键功能",      (0x06, 0x37): "麦克风支持",
-    (0x06, 0x38): "按键功能支持",      (0x06, 0x39): "LED效果支持",
-    (0x06, 0x40): "马达强度",          (0x06, 0x42): "旋钮等级",
-    (0x06, 0x50): "按键快捷功能",      (0x06, 0x51): "音频按键系统模式",
+    (0x02, 0x03): "dongle version",     (0x02, 0x05): "dongle auth",
+    (0x02, 0x0B): "dongle flashId",     (0x02, 0x81): "dongle SN",
+    (0x03, 0x0A): "device online state", (0x08, 0x02): "charging state",
+    (0x01, 0x02): "battery",            (0x01, 0x0A): "device UUID",
+    (0x01, 0x0B): "device SN",          (0x01, 0x0C): "device reboot",
+    (0x01, 0x0D): "standby state",      (0x01, 0x2A): "mic switch",
+    (0x01, 0x2C): "standby time",       (0x01, 0x34): "knob switch",
+    (0x01, 0x41): "hardware version",   (0x01, 0x42): "sleep time",
+    (0x01, 0x43): "DialMini lighting",  (0x01, 0x90): "mic noise reduction level",
+    (0x01, 0xFA): "MAC address",
+    (0x04, 0x04): "firmware version",   (0x04, 0x0B): "device flashId",
+    (0x06, 0x0D): "report rate",        (0x06, 0x10): "key function",
+    (0x06, 0x11): "LED effect",         (0x06, 0x12): "DPI",
+    (0x06, 0x13): "all DPI",            (0x06, 0x20): "brightness",
+    (0x06, 0x21): "AI button function", (0x06, 0x22): "screen-off time",
+    (0x06, 0x24): "mic UI blink",       (0x06, 0x26): "dongle reboot",
+    (0x06, 0x31): "all key functions",  (0x06, 0x37): "mic support",
+    (0x06, 0x38): "key function support", (0x06, 0x39): "LED effect support",
+    (0x06, 0x40): "motor strength",     (0x06, 0x42): "knob level",
+    (0x06, 0x50): "key shortcut function", (0x06, 0x51): "audio key system mode",
     (0x06, 0x65): "LCD GIF",
-    (0x07, 0x09): "光标 DPI",          (0x07, 0x1B): "聚光灯",
-    (0x07, 0x30): "光标功能支持",      (0x07, 0x31): "光标功能状态",
-    (0x07, 0x32): "倒计时",            (0x07, 0x33): "长按功能/马达",
-    (0x0B, 0x88): "指示灯参数",        (0x0B, 0x89): "Hooks 模式",
+    (0x07, 0x09): "cursor DPI",         (0x07, 0x1B): "spotlight",
+    (0x07, 0x30): "cursor function support", (0x07, 0x31): "cursor function state",
+    (0x07, 0x32): "countdown",          (0x07, 0x33): "long-press function/motor",
+    (0x0B, 0x88): "indicator light parameters", (0x0B, 0x89): "Hooks mode",
 }
 
 # ==========================================================================
-# 3. HID 报文字典
+# 3. HID report dictionaries
 # ==========================================================================
 
 KEYS = {
-    0x00: "(无)", 0x01: "0x01 (无效码/未配置)",
+    0x00: "(none)", 0x01: "0x01 (invalid/unset)",
     0x04: "A", 0x05: "B", 0x06: "C", 0x07: "D", 0x08: "E", 0x09: "F", 0x0A: "G",
     0x0B: "H", 0x0C: "I", 0x0D: "J", 0x0E: "K", 0x0F: "L", 0x10: "M", 0x11: "N",
     0x12: "O", 0x13: "P", 0x14: "Q", 0x15: "R", 0x16: "S", 0x17: "T", 0x18: "U",
     0x19: "V", 0x1A: "W", 0x1B: "X", 0x1C: "Y", 0x1D: "Z",
-    0x1E: "数字1", 0x1F: "数字2", 0x20: "数字3", 0x21: "数字4", 0x22: "数字5",
-    0x23: "数字6", 0x24: "数字7", 0x25: "数字8", 0x26: "数字9", 0x27: "数字0",
-    0x28: "Enter", 0x29: "Esc", 0x2A: "Backspace", 0x2B: "Tab", 0x2C: "空格",
+    0x1E: "Digit1", 0x1F: "Digit2", 0x20: "Digit3", 0x21: "Digit4", 0x22: "Digit5",
+    0x23: "Digit6", 0x24: "Digit7", 0x25: "Digit8", 0x26: "Digit9", 0x27: "Digit0",
+    0x28: "Enter", 0x29: "Esc", 0x2A: "Backspace", 0x2B: "Tab", 0x2C: "Space",
     0x2D: "-", 0x2E: "=", 0x2F: "[", 0x30: "]", 0x31: "\\", 0x32: "#", 0x33: ";",
     0x34: "'", 0x35: "`", 0x36: ",", 0x37: ".", 0x38: "/", 0x39: "CapsLock",
     0x3A: "F1", 0x3B: "F2", 0x3C: "F3", 0x3D: "F4", 0x3E: "F5", 0x3F: "F6",
     0x40: "F7", 0x41: "F8", 0x42: "F9", 0x43: "F10", 0x44: "F11", 0x45: "F12",
     0x46: "PrintScreen", 0x47: "ScrollLock", 0x48: "Pause",
     0x49: "Insert", 0x4A: "Home", 0x4B: "PageUp", 0x4C: "Delete", 0x4D: "End",
-    0x4E: "PageDown", 0x4F: "→右方向键", 0x50: "←左方向键", 0x51: "↓下方向键",
-    0x52: "↑上方向键", 0x53: "NumLock", 0x54: "小键盘/", 0x55: "小键盘*",
-    0x56: "小键盘-", 0x57: "小键盘+", 0x58: "小键盘Enter",
-    0x59: "小键盘1", 0x5A: "小键盘2", 0x5B: "小键盘3", 0x5C: "小键盘4",
-    0x5D: "小键盘5", 0x5E: "小键盘6", 0x5F: "小键盘7", 0x60: "小键盘8",
-    0x61: "小键盘9", 0x62: "小键盘0", 0x63: "小键盘.",
+    0x4E: "PageDown", 0x4F: "→RightArrow", 0x50: "←LeftArrow", 0x51: "↓DownArrow",
+    0x52: "↑UpArrow", 0x53: "NumLock", 0x54: "Keypad/", 0x55: "Keypad*",
+    0x56: "Keypad-", 0x57: "Keypad+", 0x58: "KeypadEnter",
+    0x59: "Keypad1", 0x5A: "Keypad2", 0x5B: "Keypad3", 0x5C: "Keypad4",
+    0x5D: "Keypad5", 0x5E: "Keypad6", 0x5F: "Keypad7", 0x60: "Keypad8",
+    0x61: "Keypad9", 0x62: "Keypad0", 0x63: "Keypad.",
     0x65: "Application",
     0x68: "F13", 0x69: "F14", 0x6A: "F15", 0x6B: "F16", 0x6C: "F17",
     0x6D: "F18", 0x6E: "F19", 0x6F: "F20", 0x70: "F21", 0x71: "F22",
     0x72: "F23", 0x73: "F24",
-    0xE0: "左Ctrl", 0xE1: "左Shift", 0xE2: "左Alt", 0xE3: "左Cmd",
-    0xE4: "右Ctrl", 0xE5: "右Shift", 0xE6: "右Alt", 0xE7: "右Cmd",
+    0xE0: "LeftCtrl", 0xE1: "LeftShift", 0xE2: "LeftAlt", 0xE3: "LeftCmd",
+    0xE4: "RightCtrl", 0xE5: "RightShift", 0xE6: "RightAlt", 0xE7: "RightCmd",
 }
 MODS = [(0x01, "Ctrl"), (0x02, "Shift"), (0x04, "Alt"), (0x08, "Cmd"),
         (0x10, "RCtrl"), (0x20, "RShift"), (0x40, "RAlt"), (0x80, "RCmd")]
 CONSUMER = {
-    0x0E9: "音量+", 0x0EA: "音量-", 0x0E2: "静音", 0x0B5: "下一曲",
-    0x0B6: "上一曲", 0x0CD: "播放/暂停", 0x0B3: "快进", 0x0B4: "快退",
-    0x0B7: "停止", 0x0E8: "音乐播放器", 0x06F: "亮度+", 0x070: "亮度-",
-    0x194: "听写", 0x19A: "切换应用", 0x221: "搜索", 0x222: "主页",
-    0x223: "返回", 0x224: "前进", 0x226: "刷新", 0x279: "书签",
-    0x1AE: "语音助手", 0x0CF: "语音命令",
+    0x0E9: "Volume+", 0x0EA: "Volume-", 0x0E2: "Mute", 0x0B5: "Next track",
+    0x0B6: "Previous track", 0x0CD: "Play/Pause", 0x0B3: "Fast forward", 0x0B4: "Rewind",
+    0x0B7: "Stop", 0x0E8: "Music player", 0x06F: "Brightness+", 0x070: "Brightness-",
+    0x194: "Dictation", 0x19A: "Switch app", 0x221: "Search", 0x222: "Home",
+    0x223: "Back", 0x224: "Forward", 0x226: "Refresh", 0x279: "Bookmarks",
+    0x1AE: "Voice assistant", 0x0CF: "Voice command",
 }
 
 # --------------------------------------------------------------------------
-# 实测确认的 Vibe Key（AU05 / 固件 4.4.2）控件映射
-#   顺序验证：按下旋钮 → 键1 → 键2 → 键3 → 右拧×3 → 左拧×3 → 长按旋钮
+# Vibe Key (AU05 / firmware 4.4.2) control mapping, verified on the device
+#   Verified in order: knob press → key 1 → key 2 → key 3 → twist right ×3 → twist left ×3 → long knob press
 # --------------------------------------------------------------------------
 VIBE_CONTROLS = {
-    0x46: ("旋钮 按下",   "PrintScreen"),
-    0x01: ("键 1 (上)",   "ErrorRollOver —— 无效码"),
-    0x28: ("键 2 (中)",   "Enter"),
-    0x29: ("键 3 (下)",   "Esc"),
-    0x4F: ("旋钮 → 右拧", "RightArrow"),
-    0x2A: ("旋钮 ← 左拧", "Backspace"),
+    0x46: ("Knob press",       "PrintScreen"),
+    0x01: ("Key 1 (top)",      "ErrorRollOver — invalid code"),
+    0x28: ("Key 2 (middle)",   "Enter"),
+    0x29: ("Key 3 (bottom)",   "Esc"),
+    0x4F: ("Knob → right",     "RightArrow"),
+    0x2A: ("Knob ← left",      "Backspace"),
 }
-# 转动是瞬时脉冲，按键是人手按压；用时长区分
+# A twist is an instant pulse, a key is a human press; tell them apart by duration
 INSTANT_MS = 25
 
 # ==========================================================================
-# 4. IOKit 绑定
+# 4. IOKit bindings
 # ==========================================================================
 
 VIBE_VID, VIBE_PID = 0xFFF1, 0x00DD
@@ -240,7 +242,7 @@ iok.IOHIDManagerClose.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
 iok.IOHIDDeviceGetProperty.restype = ctypes.c_void_p
 iok.IOHIDDeviceGetProperty.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
 
-# --- 逐个设备打开所需的绑定（比 IOHIDManagerOpen 稳，某个接口被占用不影响其它）---
+# --- Bindings for opening devices one by one (sturdier than IOHIDManagerOpen: one busy interface does not affect the others) ---
 iok.IOServiceMatching.restype = ctypes.c_void_p
 iok.IOServiceMatching.argtypes = [ctypes.c_char_p]
 iok.IOServiceGetMatchingServices.restype = ctypes.c_int
@@ -317,7 +319,7 @@ def prop_int(dev, key):
 
 
 # ==========================================================================
-# 5. 颜色
+# 5. Colours
 # ==========================================================================
 
 class C:
@@ -341,7 +343,7 @@ def now() -> str:
 
 
 # ==========================================================================
-# 6. 主监控器
+# 6. Main monitor
 # ==========================================================================
 
 class Monitor:
@@ -355,12 +357,12 @@ class Monitor:
         self.stats: dict[str, int] = {}
         self.t0 = time.time()
         self.heartbeats = 0
-        # 设备在线状态：None=未知  True=在线  False=离线
-        # 用来区分"工具/协议有问题"和"Vibe Key 本体没开机"。
+        # Device online state: None=unknown  True=online  False=offline
+        # Tells "the tool or protocol is broken" apart from "the Vibe Key itself is powered off".
         self.device_online = None
         self.device_replied = False
 
-    # ---------------- 设备 ----------------
+    # ---------------- Devices ----------------
 
     def on_device(self, ctx, result, sender, device):
         if prop_int(device, "VendorID") != VIBE_VID or prop_int(device, "ProductID") != VIBE_PID:
@@ -372,13 +374,13 @@ class Monitor:
             "serial": prop_str(device, "SerialNumber") or "?",
         }
         self.devs[sender] = info
-        kind = "厂商通道" if info["up"] == VENDOR_USAGE_PAGE else "键盘/多媒体"
+        kind = "vendor channel" if info["up"] == VENDOR_USAGE_PAGE else "keyboard/media"
         usg = "usagePage=0x%04X usage=0x%04X" % (info["up"], info["u"])
-        print(f"{dim(now())} {green('● 已连接')}  {bold(info['product'])}  "
+        print(f"{dim(now())} {green('● connected')}  {bold(info['product'])}  "
               f"{cyan(kind)}  {dim(usg)}")
-        print(f"{'':>12}  {dim('序列号 ' + info['serial'])}")
+        print(f"{'':>12}  {dim('serial ' + info['serial'])}")
 
-    # ---------------- 报文 ----------------
+    # ---------------- Reports ----------------
 
     def on_report(self, ctx, result, sender, rtype, rid, report, length):
         if self.quiet:
@@ -401,13 +403,13 @@ class Monitor:
     def _bump(self, k):
         self.stats[k] = self.stats.get(k, 0) + 1
 
-    # ---------------- 键盘 ----------------
+    # ---------------- Keyboard ----------------
 
     def _keyboard(self, p):
-        """键盘报文 [修饰位, 保留, 键码×6]。
+        """Keyboard report [modifier bits, reserved, key code ×6].
 
-        实测规律：旋钮转动是瞬时脉冲（约 5ms），真正的按键是人手按压
-        （60~250ms）。据此自动区分两类控件。
+        Measured: a knob twist is an instant pulse (about 5 ms), while a real key
+        is a human press (60–250 ms). This tells the two kinds of control apart.
         """
         if len(p) < 8:
             return
@@ -416,11 +418,11 @@ class Monitor:
         pref = ("+".join(mods) + "+") if mods else ""
         t_now = time.time()
 
-        for c in codes:                                    # 新的按下
+        for c in codes:                                    # new press
             if (0x03, c) not in self.held:
                 self.held[(0x03, c)] = t_now
 
-        for (fam, c), t in list(self.held.items()):        # 抬起
+        for (fam, c), t in list(self.held.items()):        # release
             if fam == 0x03 and c not in codes:
                 del self.held[(fam, c)]
                 ms = (t_now - t) * 1000
@@ -428,17 +430,17 @@ class Monitor:
                 if ent:
                     label, raw = ent
                 else:
-                    label, raw = f"未知 0x{c:02X}", KEYS.get(c, "?")
+                    label, raw = f"unknown 0x{c:02X}", KEYS.get(c, "?")
                 if pref:
                     label = pref + label
-                word, col, icon = (("旋钮", cyan, "⟳") if ms < INSTANT_MS
-                                   else ("按键", green, "⌨"))
+                word, col, icon = (("knob", cyan, "⟳") if ms < INSTANT_MS
+                                   else ("key", green, "⌨"))
                 self._bump(f"{word} {label}")
                 self._line(word, col,
                            f"{icon} {bold(label):<14} "
                            f"{dim(f'{raw:<24} {ms:5.0f} ms')}")
 
-    # ---------------- 多媒体 / 鼠标 ----------------
+    # ---------------- Media / mouse ----------------
 
     def _consumer(self, p):
         if len(p) < 2:
@@ -448,15 +450,15 @@ class Monitor:
             for (fam, c), t in list(self.held.items()):
                 if fam == 0x01:
                     del self.held[(fam, c)]
-                    self._line("抬起", dim, f"{CONSUMER.get(c, f'usage 0x{c:03X}'):<24} "
-                                            f"{dim(f'按住 {(time.time()-t)*1000:.0f} ms')}")
+                    self._line("up", dim, f"{CONSUMER.get(c, f'usage 0x{c:03X}'):<24} "
+                                            f"{dim(f'held {(time.time()-t)*1000:.0f} ms')}")
             return
         if (0x01, code) in self.held:
             return
         self.held[(0x01, code)] = time.time()
         name = CONSUMER.get(code, f"usage 0x{code:03X}")
-        self._bump(f"多媒体 {name}")
-        self._line("多媒体", blue, f"{bold(name):<24} {dim(f'usage=0x{code:03X}')}")
+        self._bump(f"media {name}")
+        self._line("media", blue, f"{bold(name):<24} {dim(f'usage=0x{code:03X}')}")
 
     def _mouse(self, p):
         if len(p) < 4:
@@ -464,40 +466,40 @@ class Monitor:
         s = lambda v: v - 256 if v > 127 else v
         dx, dy, wh = s(p[1]), s(p[2]), s(p[3])
         if p[0] or dx or dy or wh:
-            self._bump("鼠标")
-            self._line("鼠标", blue, f"btn=0x{p[0]:02X}  dx={dx} dy={dy} wheel={wh}")
+            self._bump("mouse")
+            self._line("mouse", blue, f"btn=0x{p[0]:02X}  dx={dx} dy={dy} wheel={wh}")
 
-    # ---------------- 厂商通道 ----------------
+    # ---------------- Vendor channel ----------------
 
     def _vendor(self, rid, ct):
         if rid != 0x55:
-            self._line("原始", magenta, f"rid=0x{rid:02X} len={len(ct)}  {ct.hex(' ')}")
+            self._line("raw", magenta, f"rid=0x{rid:02X} len={len(ct)}  {ct.hex(' ')}")
             return
 
         pt = tea_decrypt(ct)
         cmd = pt[0] & 0x1F
         flags = pt[0] >> 5
 
-        # 按键配置回复（op 0x50），供 --keys / --set-key 使用
+        # Key configuration replies (op 0x50), used by --keys / --set-key
         if len(pt) > 8 and pt[2] == 0x50 and (pt[0] & 0x80):
             self.keycfg.append(bytes(pt))
         if self.hide:
             return
 
-        # 记录"设备级"应答，用来区分工具/协议有问题 还是 本体没开机。
-        # cmd=0x01 由 Vibe Key 本体处理（走无线链路），cmd=0x06 由 dongle 处理。
-        # 保活(op 0x89)不算数 —— 那条由 dongle 代答，本体关机时照样会回。
+        # Record device-level replies, to tell a broken tool/protocol apart from a powered-off device.
+        # cmd=0x01 is handled by the Vibe Key itself (over the wireless link), cmd=0x06 by the dongle.
+        # The keepalive (op 0x89) does not count — the dongle answers it, even when the device is off.
         _reply = bool(pt[0] & 0x80) or (len(pt) > 3 and bool(pt[3] & 0x10))
         if _reply and cmd in (0x01, 0x06) and len(pt) > 3 and pt[2] != 0x89:
             if cmd == 0x01:
                 self.device_replied = True
-            if (pt[1] & 0x0F) == 0x03 and pt[2] == 0x0A:      # 设备在线状态
+            if (pt[1] & 0x0F) == 0x03 and pt[2] == 0x0A:      # device online state
                 self.device_online = bool(pt[4] & 0x01)
 
-        # 保活查询（读 Hooks 模式）的回复属于噪声，默认不打印
+        # Replies to the keepalive query (read Hooks mode) are noise and are hidden by default
         if (not self.learn and cmd in (0x01, 0x06) and len(pt) > 3
                 and pt[2] == 0x89 and (pt[3] & 0x0F) == 0x01):
-            self.stats["（保活往返）"] = self.stats.get("（保活往返）", 0) + 1
+            self.stats["(keepalive round trips)"] = self.stats.get("(keepalive round trips)", 0) + 1
             return
 
         desc = self._describe(cmd, pt)
@@ -505,10 +507,10 @@ class Monitor:
         if cmd == 0x0B:
             self.heartbeats += 1
             if not self.learn and self.heartbeats % 10 != 1:
-                return                       # 心跳太吵，每 10 条只显示 1 条
-        self._bump(f"厂商 {desc}")
+                return                       # heartbeats are noisy: show only 1 in 10
+        self._bump(f"vendor {desc}")
 
-        line = (f"{magenta('厂商')} {bold(desc):<30} "
+        line = (f"{magenta('vendor')} {bold(desc):<30} "
                 f"{dim(f'cmd=0x{cmd:02X} flags={flags} len={len(ct)}')}")
         print(f"{dim(now())} {line}")
         if self.learn:
@@ -517,60 +519,60 @@ class Monitor:
 
     @staticmethod
     def _describe(cmd, pt):
-        """把明文翻译成人话。"""
+        """Translate a plaintext frame into readable text."""
         is_reply = bool(pt[0] & 0x80) or (len(pt) > 3 and bool(pt[3] & 0x10))
         mark = "← " if is_reply else "→ "
-        name = CMD_NAMES.get(cmd, f"未知cmd0x{cmd:02X}")
+        name = CMD_NAMES.get(cmd, f"unknown cmd0x{cmd:02X}")
 
-        if cmd == 0x0B:                                    # 通知
+        if cmd == 0x0B:                                    # notice
             sub = pt[1]
-            sn = NOTICE_NAMES.get(sub, f"子类型0x{sub:02X}")
-            if sub == 0x7B:                                # 心跳
+            sn = NOTICE_NAMES.get(sub, f"subtype0x{sub:02X}")
+            if sub == 0x7B:                                # heartbeat
                 return f"{mark}{name}/{sn} ctr={int.from_bytes(pt[2:8], 'little')}"
             return f"{mark}{name}/{sn} [{pt[2:10].hex(' ')}]"
 
-        if cmd in (0x01, 0x06):                            # 配置读写
+        if cmd in (0x01, 0x06):                            # configuration read/write
             b1 = pt[1]
             grp, sub = b1 & 0x0F, b1 >> 4
             op, acc = pt[2], pt[3] & 0x0F
-            opname = OP_TABLE.get((grp, op), f"未知命令 op0x{op:02X}")
-            verb = {0x01: "读", 0x04: "写"}.get(acc, f"acc0x{pt[3]:02X}")
+            opname = OP_TABLE.get((grp, op), f"unknown command op0x{op:02X}")
+            verb = {0x01: "read", 0x04: "write"}.get(acc, f"acc0x{pt[3]:02X}")
             data = pt[4:24]
 
-            # 已知回复的贴心解码
-            if is_reply and op == 0x90:                    # 麦克风降噪
-                return (f"{mark}{verb} {opname}  低={data[0]} 高={data[1]}  "
-                        f"低={data[2]} 高={data[3]}  (双麦)")
-            if is_reply and op == 0x88:                    # 指示灯参数
+            # friendly decoding of known replies
+            if is_reply and op == 0x90:                    # mic noise reduction
+                return (f"{mark}{verb} {opname}  low={data[0]} high={data[1]}  "
+                        f"low={data[2]} high={data[3]}  (dual mic)")
+            if is_reply and op == 0x88:                    # indicator light parameters
                 return (f"{mark}{verb} {opname}  [{data[:16].hex(' ')}]")
             if is_reply:
                 nz = data.rstrip(b"\x00")
-                body = nz.hex(" ") if nz else "全 0（未配置）"
+                body = nz.hex(" ") if nz else "all 0 (unset)"
                 return f"{mark}{verb} {opname}  {body}"
 
             return f"{mark}{verb} {opname}  grp={grp} sub={sub} val={pt[4]}"
 
         return f"{mark}{name}"
 
-    # ---------------- 汇总 ----------------
+    # ---------------- Summary ----------------
 
     def summary(self):
         print()
         print(bold("─" * 64))
-        print(bold("  本次会话统计"))
+        print(bold("  Session statistics"))
         print(bold("─" * 64))
         if not self.stats:
-            print(yellow("  （没有捕获到任何事件）"))
+            print(yellow("  (no events captured)"))
         else:
             for k, v in sorted(self.stats.items(), key=lambda kv: -kv[1]):
                 print(f"  {k:<34} {v}")
-        print(f"  {'时长':<34} {time.time()-self.t0:.1f}s")
+        print(f"  {'duration':<34} {time.time()-self.t0:.1f}s")
         print()
 
 
 
 # --------------------------------------------------------------------------
-# 输出分流：终端 + 日志文件（日志里剥掉 ANSI 颜色码）
+# Output tee: terminal + log file (ANSI colour codes stripped in the log)
 # --------------------------------------------------------------------------
 
 _ANSI = re.compile(r"\033\[[0-9;]*m")
@@ -599,24 +601,24 @@ class _Tee:
 
 
 # ==========================================================================
-# 7. 入口
+# 7. Entry point
 # ==========================================================================
 
-# IOKit 错误码
+# IOKit error codes
 IOKIT_ERR = {
-    0xE00002C5: "被独占 (kIOReturnExclusiveAccess)",
-    0xE00002E2: "无权限 (kIOReturnNotPermitted)",
-    0xE00002C7: "设备不存在",
-    0xE00002BC: "参数错误",
+    0xE00002C5: "held exclusively (kIOReturnExclusiveAccess)",
+    0xE00002E2: "no permission (kIOReturnNotPermitted)",
+    0xE00002C7: "device not found",
+    0xE00002BC: "bad argument",
 }
 
 
 def _kind_of(up):
-    return "厂商通道" if up == VENDOR_USAGE_PAGE else "输入接口"
+    return "vendor channel" if up == VENDOR_USAGE_PAGE else "input interface"
 
 
 def _try_open(mon, svc, runloop):
-    """尝试打开一个 IOHIDDevice。成功返回 handle dict，失败返回错误码。"""
+    """Try to open one IOHIDDevice. Returns a handle dict on success, the error code on failure."""
     dev = iok.IOHIDDeviceCreate(kCFAllocatorDefault, svc)
     if not dev:
         return -1
@@ -634,22 +636,23 @@ def _try_open(mon, svc, runloop):
 
 
 def build_manager(mon):
-    """逐个打开 AU05 的每个 HID 接口。
+    """Open each HID interface of the AU05 one by one.
 
-    刻意**不用** IOHIDManagerOpen：它会一次性打开所有匹配设备，只要其中任何
-    一个打不开（被独占、或无输入监控权限），整个调用就失败。逐个打开则互不
-    影响。打不开的接口会被记下来，之后在运行期间持续重试。
+    Deliberately **does not** use IOHIDManagerOpen: it opens every matching device at
+    once, and if any one of them fails (exclusively held, or no Input Monitoring
+    permission) the whole call fails. Opening them one by one keeps them independent.
+    Interfaces that fail to open are remembered and retried while the program runs.
     """
     matching = iok.IOServiceMatching(b"IOHIDDevice")
     if not matching:
-        raise RuntimeError("IOServiceMatching 失败")
+        raise RuntimeError("IOServiceMatching failed")
     cf.CFDictionarySetValue(matching, cfstr("VendorID"), cfnum(VIBE_VID))
     cf.CFDictionarySetValue(matching, cfstr("ProductID"), cfnum(VIBE_PID))
 
     it = ctypes.c_uint32(0)
     rc = iok.IOServiceGetMatchingServices(kIOMainPortDefault, matching, ctypes.byref(it))
     if rc != 0:
-        raise RuntimeError(f"IOServiceGetMatchingServices 失败 (0x{rc & 0xFFFFFFFF:08X})")
+        raise RuntimeError(f"IOServiceGetMatchingServices failed (0x{rc & 0xFFFFFFFF:08X})")
 
     runloop = cf.CFRunLoopGetCurrent()
     handles, pending = [], []
@@ -659,43 +662,43 @@ def build_manager(mon):
         if isinstance(h, dict):
             handles.append(h)
             iok.IOObjectRelease(svc)
-            print(f"{dim(now())} {green('● 已连接')} {bold(h['product'])}  "
+            print(f"{dim(now())} {green('● connected')} {bold(h['product'])}  "
                   f"{cyan(_kind_of(h['up']))}  "
                   f"{dim('usagePage=0x%04X usage=0x%04X' % (h['up'], h['u']))}")
             if mon.learn:
-                print(f"{'':>13}  {dim('序列号 ' + (prop_str(h['dev'], 'SerialNumber') or '?'))}")
+                print(f"{'':>13}  {dim('serial ' + (prop_str(h['dev'], 'SerialNumber') or '?'))}")
         else:
             pending.append({"svc": svc, "rc": h})
             up = prop_int(iok.IOHIDDeviceCreate(kCFAllocatorDefault, svc),
                           "PrimaryUsagePage") or 0
-            print(f"{dim(now())} {red('✗ 打不开')} {bold('AU05')}  {cyan(_kind_of(up))}  "
+            print(f"{dim(now())} {red('✗ cannot open')} {bold('AU05')}  {cyan(_kind_of(up))}  "
                   f"{red(IOKIT_ERR.get(h & 0xFFFFFFFF, '0x%08X' % (h & 0xFFFFFFFF)))}")
         svc = iok.IOIteratorNext(it)
     iok.IOObjectRelease(it)
 
     if not handles and not pending:
-        raise RuntimeError("没有找到 Vibe Key，请确认 dongle 已插好。")
+        raise RuntimeError("No Vibe Key found. Check that the dongle is plugged in.")
 
-    # 关键：输入接口没打开 = 按键收不到，必须显式警告
+    # Important: input interface not open = no key presses received, so warn loudly
     if not any(h["up"] != VENDOR_USAGE_PAGE for h in handles):
         print()
-        print(red("  ⚠ 输入接口没打开，按 Vibe Key 不会有任何输出！"))
-        print(red("    请到 系统设置 → 隐私与安全性 → 输入监控，"))
-        print(red("    把你运行本程序的终端（如 iTerm2）打开，然后重启终端。"))
-        print(dim("    （程序会持续重试，权限开放后会自动接上）"))
+        print(red("  ⚠ The input interface is not open: pressing the Vibe Key will print nothing!"))
+        print(red("    Go to System Settings → Privacy & Security → Input Monitoring,"))
+        print(red("    enable the terminal running this program (e.g. iTerm2), then restart the terminal."))
+        print(dim("    (The program keeps retrying and connects once permission is granted.)"))
         print()
     return handles, pending
 
 
 def retry_pending(mon, handles, pending, runloop):
-    """重试之前打不开的接口。返回剩余的 pending。"""
+    """Retry interfaces that failed to open earlier. Returns the remaining pending list."""
     still = []
     for item in pending:
         h = _try_open(mon, item["svc"], runloop)
         if isinstance(h, dict):
             handles.append(h)
             iok.IOObjectRelease(item["svc"])
-            print(f"{dim(now())} {green('● 重试成功')} {bold(h['product'])}  "
+            print(f"{dim(now())} {green('● retry succeeded')} {bold(h['product'])}  "
                   f"{cyan(_kind_of(h['up']))}")
         else:
             item["rc"] = h
@@ -709,13 +712,14 @@ def close_all(handles):
 
 
 def send_frame(handles, pt: bytes) -> bool:
-    """把一条明文帧加密后发给设备的厂商通道。
+    """Encrypt one plaintext frame and send it to the device's vendor channel.
 
-    明文 64 字节 → TEA 加密 64 字节 → 只发出前 63 字节（报文含 report ID 共 64）。
+    64 bytes of plaintext → 64 bytes TEA-encrypted → only the first 63 bytes are sent
+    (64 including the report ID).
     """
     vend = next((h for h in handles if h["up"] == VENDOR_USAGE_PAGE), None)
     if not vend:
-        print(red("没有可用的厂商通道"))
+        print(red("No vendor channel available"))
         return False
     pt = (pt + bytes(64))[:64]
     ct = tea_encrypt(pt)
@@ -724,40 +728,40 @@ def send_frame(handles, pt: bytes) -> bool:
     rc = iok.IOHIDDeviceSetReport(vend["dev"], kIOHIDReportTypeOutput,
                                   VIBE_REPORT_ID, arr, len(wire))
     if rc != 0:
-        print(red(f"发送失败 0x{rc & 0xFFFFFFFF:08X}"))
+        print(red(f"Send failed 0x{rc & 0xFFFFFFFF:08X}"))
         return False
     return True
 
 
-# 安全的"只读"查询命令： frame[0]=cmd | frame[1]={grp,sub} | frame[2]=opcode | frame[3]=0x01 读
-KEEPALIVE = bytes([0x01, 0x0B, 0x89, 0x01])            # 读 Hooks 模式，最轻量
+# Safe read-only query commands: frame[0]=cmd | frame[1]={grp,sub} | frame[2]=opcode | frame[3]=0x01 read
+KEEPALIVE = bytes([0x01, 0x0B, 0x89, 0x01])            # read Hooks mode, the lightest query
 
 PROBES = [
-    ("设备在线状态",    bytes([0x06, 0x03, 0x0A, 0x01])),
-    ("设备 flashId",   bytes([0x01, 0x04, 0x0B, 0x01])),
-    ("设备 SN",        bytes([0x01, 0x01, 0x0B, 0x01])),
-    ("固件版本",        bytes([0x01, 0x04, 0x04, 0x01])),
-    ("硬件版本",        bytes([0x01, 0x01, 0x41, 0x01])),
-    ("dongle 版本",    bytes([0x06, 0x02, 0x03, 0x01])),
-    ("电量",           bytes([0x01, 0x01, 0x02, 0x01])),
-    ("亮度",           bytes([0x01, 0x06, 0x20, 0x01])),
-    ("Hooks 模式",     bytes([0x01, 0x0B, 0x89, 0x01])),
-    ("指示灯参数",      bytes([0x01, 0x0B, 0x88, 0x01])),
-    ("全部按键功能",    bytes([0x01, 0x06, 0x31, 0x01])),
-    ("按键功能支持",    bytes([0x01, 0x06, 0x38, 0x01])),
-    ("AI 按钮功能",    bytes([0x01, 0x06, 0x21, 0x01])),
-    ("麦克风开关",      bytes([0x01, 0x01, 0x2A, 0x01])),
-    ("麦克风降噪等级",   bytes([0x01, 0x01, 0x90, 0x01])),
-    ("马达强度",        bytes([0x01, 0x06, 0x40, 0x01])),
-    ("旋钮开关",        bytes([0x01, 0x01, 0x34, 0x01])),
+    ("device online state",  bytes([0x06, 0x03, 0x0A, 0x01])),
+    ("device flashId",       bytes([0x01, 0x04, 0x0B, 0x01])),
+    ("device SN",            bytes([0x01, 0x01, 0x0B, 0x01])),
+    ("firmware version",     bytes([0x01, 0x04, 0x04, 0x01])),
+    ("hardware version",     bytes([0x01, 0x01, 0x41, 0x01])),
+    ("dongle version",       bytes([0x06, 0x02, 0x03, 0x01])),
+    ("battery",              bytes([0x01, 0x01, 0x02, 0x01])),
+    ("brightness",           bytes([0x01, 0x06, 0x20, 0x01])),
+    ("Hooks mode",           bytes([0x01, 0x0B, 0x89, 0x01])),
+    ("indicator light parameters", bytes([0x01, 0x0B, 0x88, 0x01])),
+    ("all key functions",    bytes([0x01, 0x06, 0x31, 0x01])),
+    ("key function support", bytes([0x01, 0x06, 0x38, 0x01])),
+    ("AI button function",   bytes([0x01, 0x06, 0x21, 0x01])),
+    ("mic switch",           bytes([0x01, 0x01, 0x2A, 0x01])),
+    ("mic noise reduction level", bytes([0x01, 0x01, 0x90, 0x01])),
+    ("motor strength",       bytes([0x01, 0x06, 0x40, 0x01])),
+    ("knob switch",          bytes([0x01, 0x01, 0x34, 0x01])),
 ]
 
 
 def probe(handles, pump, mon=None):
-    """发只读查询并泵动 run loop，好让回复能被回调收到。"""
-    print(bold("\n  主动查询设备状态（只读）\n"))
+    """Send read-only queries and pump the run loop so the callback receives the replies."""
+    print(bold("\n  Querying device state (read-only)\n"))
     for name, frame in PROBES:
-        print(f"  {cyan('→ 查询')} {name:<16} {dim(frame.hex(' '))}")
+        print(f"  {cyan('→ query')} {name:<26} {dim(frame.hex(' '))}")
         send_frame(handles, frame)
         end = time.time() + 0.4
         while time.time() < end:
@@ -766,21 +770,22 @@ def probe(handles, pump, mon=None):
     while time.time() < end:
         pump()
 
-    # 区分"协议/权限有问题"和"Vibe Key 本体没开机" —— 现象一样，原因完全不同。
+    # Tell "protocol/permission problem" apart from "the Vibe Key itself is powered off" —
+    # the symptom is the same, the cause is completely different.
     if mon is not None and not mon.device_replied:
         print()
-        print(red(bold("  ⚠ Vibe Key 本体没有应答，只有 dongle 在回话。")))
-        print(red("     设备可能已关机 / 休眠 / 超出无线范围。"))
-        print(f"     请长按 Vibe Key 的{cyan('电源键')}开机，再跑一次。")
-        print(dim("     （dongle 已正常枚举、私有协议也通，不是权限或工具的问题）"))
+        print(red(bold("  ⚠ The Vibe Key itself did not reply; only the dongle answered.")))
+        print(red("     The device may be powered off, asleep, or out of wireless range."))
+        print(f"     Press and hold the Vibe Key's {cyan('power button')} to turn it on, then run again.")
+        print(dim("     (The dongle enumerated and the private protocol works; this is not a permission or tool problem.)"))
 
 
 # --------------------------------------------------------------------------
-# HID 报文描述符解析
+# HID report descriptor parsing
 # --------------------------------------------------------------------------
 
 ITEM_LEN = {0: 0, 1: 1, 2: 2, 3: 4}
-# (type, tag) -> 名称。  type: 0=Main 1=Global 2=Local
+# (type, tag) -> name.  type: 0=Main 1=Global 2=Local
 ITEM_NAME = {
     (1, 0x0): "Usage Page", (1, 0x1): "Logical Min", (1, 0x2): "Logical Max",
     (1, 0x7): "Report Size", (1, 0x8): "Report ID", (1, 0x9): "Report Count",
@@ -790,23 +795,23 @@ ITEM_NAME = {
 
 USAGE_PAGE_NAMES = {
     0x01: "Generic Desktop", 0x07: "Keyboard", 0x08: "LED", 0x09: "Button",
-    0x0C: "Consumer", 0xFFFC: "厂商自定义",
+    0x0C: "Consumer", 0xFFFC: "Vendor-defined",
 }
 
 
 def dump_descriptor(handles):
-    """打印每个接口的 HID 报文描述符，并列出它声明的 Report ID / 长度。"""
+    """Print each interface's HID report descriptor and list the Report IDs / lengths it declares."""
     for h in handles:
-        kind = "厂商通道" if h["up"] == VENDOR_USAGE_PAGE else "接口2"
+        kind = "vendor channel" if h["up"] == VENDOR_USAGE_PAGE else "interface 2"
         print(bold(f"\n  ── {kind}   usagePage=0x{h['up']:04X} usage=0x{h['u']:04X} ──"))
         raw = iok.IOHIDDeviceGetProperty(h["dev"], cfstr("ReportDescriptor"))
         if not raw:
-            print(dim("    （拿不到描述符）"))
+            print(dim("    (descriptor unavailable)"))
             continue
         n = cf.CFDataGetLength(raw)
         p = cf.CFDataGetBytePtr(raw)
         d = bytes(p[i] for i in range(n))
-        print(dim(f"    {n} 字节: {d.hex(' ')}"))
+        print(dim(f"    {n} bytes: {d.hex(' ')}"))
 
         i, cur_id, rsize, rcount, upage = 0, 0, 0, 0, 0
         declared: dict[int, dict] = {}
@@ -837,7 +842,7 @@ def dump_descriptor(handles):
 
         print()
         if not declared:
-            print(dim("    （没解析出报文定义）"))
+            print(dim("    (no report definitions parsed)"))
         for rid in sorted(declared):
             print(f"    Report ID 0x{rid:02X}")
             for k, (sz, cnt) in sorted(declared[rid].items()):
@@ -845,21 +850,21 @@ def dump_descriptor(handles):
 
 
 # ==========================================================================
-# 9. 按键配置读写（设备端可编程按键表）
+# 9. Key configuration read/write (on-device programmable key table)
 #
-#   读:  → 01 06 50 01 <index>
-#        ← 81 06 50 11 <index> 01 <num> <类型|sign<<7> 键码> × num
-#   写:  → 01 06 50 04 <index> 01 <num> <类型|sign<<7> 键码> × num
-#        ← 81 06 50 14 ...           (access 0x14 = 写确认)
+#   read:  → 01 06 50 01 <index>
+#          ← 81 06 50 11 <index> 01 <num> <type|sign<<7> key code> × num
+#   write: → 01 06 50 04 <index> 01 <num> <type|sign<<7> key code> × num
+#          ← 81 06 50 14 ...           (access 0x14 = write acknowledgement)
 #
-#   实测：把 index 0 从 0x01 改成 0x68 后，按"键1"设备真的发出 0x68 (F13)。
+#   Measured: after changing index 0 from 0x01 to 0x68, pressing key 1 really sends 0x68 (F13).
 # ==========================================================================
 
 CONTROL_NAMES = {
-    0: "键 1 (上)", 1: "键 2 (中)", 2: "键 3 (下)",
-    3: "旋钮 按下", 4: "旋钮 → 右拧", 5: "旋钮 ← 左拧",
+    0: "Key 1 (top)", 1: "Key 2 (middle)", 2: "Key 3 (bottom)",
+    3: "Knob press", 4: "Knob → right", 5: "Knob ← left",
 }
-KEYTYPE_NAMES = {0x02: "按键", 0x03: "系统/多媒体"}
+KEYTYPE_NAMES = {0x02: "key", 0x03: "system/media"}
 
 _NAME2CODE = {}
 for _c, _n in KEYS.items():
@@ -880,14 +885,14 @@ def keyname(code):
 
 
 def parse_keycode(text):
-    """接受 0x68 / 104 / F13 / enter 这几种写法。"""
+    """Accepts 0x68 / 104 / F13 / enter."""
     t = text.strip()
     if t.lower() in _NAME2CODE:
         return _NAME2CODE[t.lower()]
     try:
         return int(t, 0) & 0xFF
     except ValueError:
-        raise ValueError(f"无法识别的键码: {text!r}")
+        raise ValueError(f"Unrecognised key code: {text!r}")
 
 
 def _settle(sec):
@@ -904,7 +909,7 @@ def read_key_config(handles, mon, index, settle=0.6):
 
 
 def parse_entries(pt):
-    """回复 → [(类型, 键码), ...]"""
+    """Reply → [(type, key code), ...]"""
     return [(pt[7 + 2 * i], pt[8 + 2 * i]) for i in range(pt[6])]
 
 
@@ -920,20 +925,20 @@ def write_key_config(handles, mon, index, entries, settle=0.6):
 
 def show_keys(handles, mon):
     mon.hide = True
-    print(bold("\n  设备端按键配置（index 0-5 = 六个控件）\n"))
-    print(f"  {dim('index'):<9} {dim('控件'):<16} {dim('类型'):<12} {dim('键码')}")
+    print(bold("\n  On-device key configuration (index 0-5 = six controls)\n"))
+    print(f"  {dim('index'):<9} {dim('control'):<16} {dim('type'):<12} {dim('key code')}")
     print(dim("  " + "─" * 58))
     got = 0
     for i in range(6):
         r = read_key_config(handles, mon, i)
         name = CONTROL_NAMES.get(i, f"#{i}")
         if not r:
-            print(f"  {i:<9} {name:<16} {red('(无回复)')}")
+            print(f"  {i:<9} {name:<16} {red('(no reply)')}")
             continue
         got += 1
         ent = parse_entries(r)
         if not ent:
-            print(f"  {i:<9} {name:<16} {dim('未配置')}")
+            print(f"  {i:<9} {name:<16} {dim('unset')}")
             continue
         types = "/".join(KEYTYPE_NAMES.get(t & 0x7F, f"0x{t:02X}") for t, _ in ent)
         codes = "  +  ".join(f"{green(keyname(v))} {dim(f'0x{v:02X}')}"
@@ -941,10 +946,10 @@ def show_keys(handles, mon):
         print(f"  {i:<9} {name:<16} {types:<12} {codes}")
     print()
     if got == 0:
-        print(red(bold("  ⚠ 六个控件全都没有应答 —— Vibe Key 本体可能没开机。")))
-        print(f"     请长按 Vibe Key 的{cyan('电源键')}开机，再跑一次。")
-        print(dim("     （按键配置存在设备里，设备关机当然读不到；"))
-        print(dim("       dongle 会照常枚举，所以 --list 看起来一切正常）"))
+        print(red(bold("  ⚠ None of the six controls replied — the Vibe Key itself may be powered off.")))
+        print(f"     Press and hold the Vibe Key's {cyan('power button')} to turn it on, then run again.")
+        print(dim("     (The key configuration lives on the device, so it cannot be read while the device is off;"))
+        print(dim("      the dongle still enumerates, so --list looks perfectly normal.)"))
         print()
     mon.hide = False
 
@@ -953,7 +958,7 @@ def apply_set_keys(handles, mon, specs):
     jobs = []
     for spec in specs:
         if "=" not in spec:
-            print(red(f"  --set-key 格式应为 IDX=VALUE，收到 {spec!r}"))
+            print(red(f"  --set-key expects IDX=VALUE, got {spec!r}"))
             return False
         k, v = spec.split("=", 1)
         try:
@@ -963,42 +968,42 @@ def apply_set_keys(handles, mon, specs):
             return False
 
     mon.hide = True
-    print(bold("\n  修改设备端按键配置\n"))
+    print(bold("\n  Changing the on-device key configuration\n"))
     for idx, code in jobs:
         name = CONTROL_NAMES.get(idx, f"#{idx}")
         old = read_key_config(handles, mon, idx)
         before = ("  +  ".join(keyname(v) for _, v in parse_entries(old))
-                  if old and old[6] else "未配置")
+                  if old and old[6] else "unset")
         write_key_config(handles, mon, idx, [(0x02, code)])
         chk = read_key_config(handles, mon, idx)
         ent = parse_entries(chk) if chk else []
         ok = bool(ent) and ent[0][1] == code
         print(f"  {idx}  {name:<14} {dim(before):<22} →  "
               f"{green(keyname(code)) + dim(f' 0x{code:02X}')}   "
-              + (green("✔ 已写入并确认") if ok else red("✘ 写入失败")))
+              + (green("✔ written and confirmed") if ok else red("✘ write failed")))
     print()
     mon.hide = False
     return True
 
 
 def main():
-    ap = argparse.ArgumentParser(description="终端里监控 Ulanzi Vibe Key")
-    ap.add_argument("--list", action="store_true", help="只列出设备接口")
-    ap.add_argument("--learn", action="store_true", help="学习模式：打印原始密文/明文")
-    ap.add_argument("--raw", action="store_true", help="显示每一条心跳")
-    ap.add_argument("-t", "--duration", type=float, default=0, help="运行秒数")
-    ap.add_argument("--probe", action="store_true", help="启动时主动查询设备状态（只读）")
-    ap.add_argument("--poll", type=float, default=0, metavar="秒",
-                    help="每隔 N 秒发一次保活查询，让设备保持唤醒（推荐 1）")
-    ap.add_argument("--descriptor", action="store_true", help="dump HID 报文描述符")
-    ap.add_argument("--log", metavar="文件", default="/tmp/vibekey-events.log",
-                    help="同时把事件写入日志文件（默认 /tmp/vibekey-events.log）")
+    ap = argparse.ArgumentParser(description="Monitor the Ulanzi Vibe Key from a terminal")
+    ap.add_argument("--list", action="store_true", help="only list the device interfaces")
+    ap.add_argument("--learn", action="store_true", help="learn mode: print raw ciphertext/plaintext")
+    ap.add_argument("--raw", action="store_true", help="show every heartbeat")
+    ap.add_argument("-t", "--duration", type=float, default=0, help="seconds to run")
+    ap.add_argument("--probe", action="store_true", help="query the device state at startup (read-only)")
+    ap.add_argument("--poll", type=float, default=0, metavar="SECONDS",
+                    help="send a keepalive query every N seconds to keep the device awake (1 recommended)")
+    ap.add_argument("--descriptor", action="store_true", help="dump the HID report descriptors")
+    ap.add_argument("--log", metavar="FILE", default="/tmp/vibekey-events.log",
+                    help="also write events to a log file (default /tmp/vibekey-events.log)")
     ap.add_argument("--echo", action="store_true",
-                    help="保留终端回显（默认关闭，避免按键字符冲乱输出）")
+                    help="keep terminal echo (off by default so key characters do not garble the output)")
     ap.add_argument("--keys", action="store_true",
-                    help="列出设备端按键配置（六个控件的 HID 键码）")
+                    help="list the on-device key configuration (HID key codes of the six controls)")
     ap.add_argument("--set-key", action="append", metavar="IDX=VALUE",
-                    help="改某个控件的键码，可重复。例：--set-key 0=F13 --set-key 1=0x04")
+                    help="change a control's key code; repeatable. Example: --set-key 0=F13 --set-key 1=0x04")
     ap.add_argument("--no-color", action="store_true")
     a = ap.parse_args()
 
@@ -1026,10 +1031,10 @@ def main():
         return 0
 
     print(bold("═" * 64))
-    print(bold("   Vibe Key 终端监控") + dim("    Ctrl-C 退出"))
+    print(bold("   Vibe Key terminal monitor") + dim("    Ctrl-C to quit"))
     print(bold("═" * 64))
-    print(dim("   TEA/ECB 解密已启用 · 不依赖 Ulanzi Studio"))
-    print(dim("   注意：按键会注入当前焦点窗口，建议保持本终端在前台\n"))
+    print(dim("   TEA/ECB decryption enabled · no Ulanzi Studio required"))
+    print(dim("   Note: key presses are injected into the focused window; keep this terminal in front\n"))
 
     mon = Monitor(raw=a.raw, learn=a.learn)
     try:
@@ -1054,10 +1059,10 @@ def main():
             close_all(hs)
             return 1
     if (a.keys or a.set_key) and not a.poll and not a.duration:
-        a.duration = 0.01          # 只做配置，不进入监听
+        a.duration = 0.01          # configuration only, do not start listening
 
     if not (a.keys or a.set_key) or a.poll:
-        print(green("\n   开始监听，请操作 Vibe Key…") + "\n")
+        print(green("\n   Listening. Use the Vibe Key…") + "\n")
 
     deadline = time.time() + a.duration if a.duration else None
     next_poll = time.time() if a.poll else float("inf")
@@ -1080,7 +1085,7 @@ def main():
             os.system("stty echo")
         mon.summary()
         if a.log:
-            print(dim(f"   事件已写入 {a.log}"))
+            print(dim(f"   Events written to {a.log}"))
             sys.stdout = real_out
             logfh.close()
     return 0

@@ -1,20 +1,22 @@
 .DEFAULT_GOAL := help
 export OLANZI_SIGNING_IDENTITY ?= auto
 
-.PHONY: help dev build release dmg test check-docs
+.PHONY: help dev build release dmg notarized-release notarize test check-docs
 
 help:
-	@echo "make dev         编译并打开 Debug 应用"
-	@echo "make build       只编译 Debug 应用"
-	@echo "make release     编译、签名 Release 应用并打包 DMG"
-	@echo "make dmg         同 make release"
-	@echo "make test        运行 Swift 测试"
-	@echo "make check-docs  校验中英文文档"
-	@echo "签名默认自动选择唯一证书；可设置 OLANZI_SIGNING_IDENTITY=证书名称"
+	@echo "make dev         Build and open the Debug app"
+	@echo "make build       Build the Debug app only"
+	@echo "make release     Build and sign the Release app and package a DMG"
+	@echo "make dmg         Same as make release"
+	@echo "make notarized-release  Build with Developer ID, notarize and staple the app and DMG"
+	@echo "make notarize NOTARIZE_PATH=path  Notarize and staple one signed .app or .dmg"
+	@echo "make test        Run the Swift tests"
+	@echo "make check-docs  Check the docs (English only, links, nav)"
+	@echo "Signing picks the only certificate automatically; set OLANZI_SIGNING_IDENTITY=<certificate name> to choose one"
 
-# 依赖构建成功后再启动，避免编译失败时打开旧产物。
+# Launch only after a successful build, so a failed build never opens a stale app.
 dev: build
-	open "build/Olanzi.app"
+	open "build/Molanzi.app"
 
 build:
 	./tools/build-macos.sh
@@ -24,6 +26,14 @@ release:
 	./tools/package-dmg.sh
 
 dmg: release
+
+# Notarizes with the notarytool keychain profile molanzi-notary unless other credentials are set; see tools/notarize.sh.
+notarized-release:
+	./tools/release-macos.sh
+
+notarize:
+	@test -n "$(NOTARIZE_PATH)" || { echo "Set NOTARIZE_PATH to a signed .app or .dmg" >&2; exit 2; }
+	./tools/notarize.sh "$(NOTARIZE_PATH)"
 
 test:
 	swift test --package-path native

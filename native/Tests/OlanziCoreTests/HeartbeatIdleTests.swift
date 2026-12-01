@@ -27,7 +27,7 @@ private final class IdleTestSnapshots: @unchecked Sendable {
         condition.lock(); defer { condition.unlock() }
         let deadline = Date(timeIntervalSinceNow: 2)
         while true {
-            // 先看到本次任务的 busy，再等待结束，不能误用轮询产生的旧空闲快照。
+            // See this task's busy state first, then wait for it to finish; a stale idle snapshot from polling must not be mistaken for completion.
             if let busy = values.indices.dropFirst(index).first(where: { values[$0].busy }),
                let found = values.dropFirst(busy + 1).first(where: { !$0.busy && predicate($0) }) {
                 return found
@@ -45,7 +45,7 @@ private final class IdleTestSnapshots: @unchecked Sendable {
     }
 }
 
-/// 操作队列只在服务工作线程执行，测试线程不直接调用输入回调。
+/// The operation queue runs only on the service worker thread; the test thread never calls input callbacks directly.
 private final class IdleTestTransport: DeviceTransport, @unchecked Sendable {
     private let lock = NSLock()
     private var allowed = false
@@ -75,7 +75,7 @@ private final class IdleTestTransport: DeviceTransport, @unchecked Sendable {
     func setSoftwareOnline(_ online: Bool) throws {
         try lock.withLock {
             wireOperations.append(online ? "online" : "offline")
-            if onlineFailure == online { throw DeviceProtocolError.message("测试在线模式切换失败") }
+            if onlineFailure == online { throw DeviceProtocolError.message("Test online mode switch failed") }
             softwareOnline = online
         }
     }
@@ -103,7 +103,7 @@ private final class IdleTestTransport: DeviceTransport, @unchecked Sendable {
     func queryOnline() throws -> Bool {
         lock.withLock { onlineQueries += 1 }
         guard let value = lock.withLock({ online }) else {
-            throw DeviceProtocolError.message("测试在线查询超时")
+            throw DeviceProtocolError.message("Test online query timed out")
         }
         return value
     }
@@ -115,7 +115,7 @@ private final class IdleTestTransport: DeviceTransport, @unchecked Sendable {
         lock.withLock { batteryReads += 1 }
         return DeviceBattery(millivolts: 3900, percentage: 80, isCharging: false)
     }
-    func writeKey(index: Int, code: UInt8) throws { XCTFail("空闲保活设置不能写设备键位") }
+    func writeKey(index: Int, code: UInt8) throws { XCTFail("Idle keepalive settings must not write device keys") }
 }
 
 private final class IdleTestWakeMonitor: DeviceWakeMonitoring {
@@ -157,13 +157,13 @@ final class HeartbeatIdleTests: XCTestCase {
     }
 
     private func stop(_ harness: IdleTestHarness) {
-        let completion = expectation(description: "停止空闲保活测试服务")
+        let completion = expectation(description: "Stop the idle keepalive test service")
         harness.service.stop { completion.fulfill() }
         wait(for: [completion], timeout: 2)
     }
 
     private func perform(_ harness: IdleTestHarness, _ operation: @escaping () -> Void) {
-        let completion = expectation(description: "工作线程处理测试操作")
+        let completion = expectation(description: "Worker thread handles the test operation")
         harness.transport.enqueue { operation(); completion.fulfill() }
         wait(for: [completion], timeout: 2)
     }
@@ -263,7 +263,7 @@ final class HeartbeatIdleTests: XCTestCase {
         let mark = harness.snapshots.count
         try pause(harness)
         _ = try XCTUnwrap(harness.snapshots.wait(after: mark) {
-            $0.error?.contains("测试在线模式切换失败") == true && !$0.heartbeatEnabled
+            $0.error?.contains("Test online mode switch failed") == true && !$0.heartbeatEnabled
         })
         let counts = harness.transport.requestCounts
         advance(harness, to: 1_100)
@@ -283,7 +283,7 @@ final class HeartbeatIdleTests: XCTestCase {
         let mark = harness.snapshots.count
         harness.service.resumeHeartbeat()
         _ = try XCTUnwrap(harness.snapshots.wait(after: mark) {
-            $0.error?.contains("测试在线模式切换失败") == true && !$0.heartbeatEnabled
+            $0.error?.contains("Test online mode switch failed") == true && !$0.heartbeatEnabled
         })
         perform(harness) {}
         XCTAssertFalse(harness.transport.heartbeatEnabled)
@@ -431,9 +431,9 @@ final class HeartbeatIdleTests: XCTestCase {
         try pause(harness)
         perform(harness) { harness.wakeMonitor.onActivity?(true) }
         let mark = harness.snapshots.count
-        perform(harness) { harness.wakeMonitor.error = "测试监听中断" }
+        perform(harness) { harness.wakeMonitor.error = "Test monitor interrupted" }
         _ = try XCTUnwrap(harness.snapshots.wait(after: mark) {
-            $0.error?.contains("测试监听中断") == true && $0.heartbeatPausedForInactivity
+            $0.error?.contains("Test monitor interrupted") == true && $0.heartbeatPausedForInactivity
         })
         advance(harness, to: 1_050)
         perform(harness) {}
@@ -470,9 +470,9 @@ final class HeartbeatIdleTests: XCTestCase {
         XCTAssertGreaterThan(counts[1], 0)
         XCTAssertGreaterThan(counts[2], 0)
         XCTAssertEqual(counts[3], 6)
-        // 电量查询已经到期；同时跨过真实的两秒在线轮询周期。
+        // The battery query is already due; also cross the real two-second online polling interval.
         advance(harness, to: 1_100)
-        let pollingWindow = expectation(description: "跨过后台在线查询周期")
+        let pollingWindow = expectation(description: "Cross the background online query interval")
         DispatchQueue.global().asyncAfter(deadline: .now() + 2.3) { pollingWindow.fulfill() }
         wait(for: [pollingWindow], timeout: 3)
         var mark = harness.snapshots.count
@@ -487,7 +487,7 @@ final class HeartbeatIdleTests: XCTestCase {
             !$0.heartbeatPausedForInactivity && $0.heartbeatEnabled && $0.lastHeartbeat != nil
                 && $0.batteryUpdatedAt != nil
         })
-        // 在下次泵送前，上一次 tick 的查询和电量读取已经完成。
+        // Before the next pump, the previous tick's query and battery read have finished.
         perform(harness) {}
         let resumed = harness.transport.requestCounts
         XCTAssertGreaterThan(resumed[0], counts[0])
@@ -604,7 +604,7 @@ final class HeartbeatIdleTests: XCTestCase {
         mark = harness.snapshots.count
         harness.service.connect()
         _ = try XCTUnwrap(harness.snapshots.completed(after: mark) { !$0.busy && $0.online == false })
-        // 已确认的离线不能被中间一次查询失败抹掉。
+        // A confirmed offline state must not be erased by one intervening query failure.
         harness.transport.setOnline(nil)
         mark = harness.snapshots.count
         harness.service.connect()
@@ -625,7 +625,7 @@ final class HeartbeatIdleTests: XCTestCase {
         _ = try XCTUnwrap(harness.snapshots.completed(after: mark) {
             !$0.busy && $0.connected && $0.online == nil && !$0.fn.active
         })
-        // 查询失败已释放主机动作；此时物理松开仍必须清除空闲计时器的按住状态。
+        // The query failure already released host actions; a physical release must still clear the idle timer's held state.
         XCTAssertEqual(harness.events.presses, [true, false])
         event(harness, pressed: false, at: 1_003)
         harness.transport.setOnline(true)

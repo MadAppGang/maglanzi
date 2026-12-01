@@ -1,13 +1,13 @@
 import XCTest
 @testable import OlanziCore
 
-/// 编解码只处理值，不创建发射器、启动应用或向桌面发送按键。
+/// The codec handles values only; it never creates an emitter, launches apps or sends keys to the desktop.
 final class QMKMacroCodecTests: XCTestCase {
     private func keyboard(_ codes: UInt8...) -> MacroStep { .keyboard(codes.map { KeyEntry(code: $0) }) }
 
     func testCodexWorkflowUsesQMKStatementsAndExplicitAppExtension() throws {
         let decoded = try QMKMacroCodec.decode("""
-        // 切换应用，再触发输入框快捷键。
+        // Switch apps, then trigger the input field shortcut.
         OLANZI_APP("com.openai.codex", "/Applications/Codex.app", "Codex");
         wait_ms(800);
         tap_code16(LCTL(LALT(LGUI(KC_I))));
@@ -20,7 +20,7 @@ final class QMKMacroCodecTests: XCTestCase {
     }
 
     func testApplicationStringsRoundTripWithoutDroppingNameOrPath() throws {
-        let target = ApplicationTarget(bundleIdentifier: "", path: "/Applications/我的 \\\"Editor.app", name: "编辑器\n\t\\\"")
+        let target = ApplicationTarget(bundleIdentifier: "", path: "/Applications/Café \\\"Editor.app", name: "Éditeur 📝\n\t\\\"")
         let steps: [MacroStep] = [.application(target)]
         XCTAssertEqual(try QMKMacroCodec.decode(QMKMacroCodec.encode(steps)), steps)
     }
@@ -109,7 +109,7 @@ final class QMKMacroCodecTests: XCTestCase {
 
     func testSendStringRejectsUnicodeAndUnsupportedHeldModifierSemantics() throws {
         let invalid = [
-            #"SEND_STRING("你好");"#, #"SEND_STRING(SS_LCTL("ab"));"#,
+            #"SEND_STRING("café 👋");"#, #"SEND_STRING(SS_LCTL("ab"));"#,
             #"SEND_STRING(SS_LCTL("a" SS_DELAY(100)));"#, #"SEND_STRING(SS_LSFT("A"));"#,
             #"SEND_STRING(SS_DOWN(X_LCTL) "a" SS_UP(X_LCTL));"#,
             #"SEND_STRING(SS_TAP(KC_A));"#, #"SEND_STRING(SS_TAP(OLANZI_FN));"#,
@@ -121,7 +121,7 @@ final class QMKMacroCodecTests: XCTestCase {
     func testCommentsAndWhitespaceAreIgnoredOutsideStrings() throws {
         let steps = try QMKMacroCodec.decode("""
         /* tap_code(KC_B); */
-        tap_code /* 注释 */ ( KC_A ); // wait_ms(900);
+        tap_code /* comment */ ( KC_A ); // wait_ms(900);
         wait_ms(50);
         OLANZI_APP("org.example./*literal*/", "", "// literal");
         """)
@@ -174,7 +174,7 @@ final class QMKMacroCodecTests: XCTestCase {
         XCTAssertThrowsError(try QMKMacroCodec.decode(""))
         XCTAssertThrowsError(try QMKMacroCodec.decode(" // comment only"))
         XCTAssertThrowsError(try QMKMacroCodec.decode(#"SEND_STRING("");"#))
-        // 空键盘步骤与 KC_NO 都是不执行动作，不丢弃它在宏中的位置。
+        // An empty keyboard step and KC_NO both mean no action; neither loses its position in the macro.
         XCTAssertEqual(try QMKMacroCodec.decode(QMKMacroCodec.encode([.keyboard([]), .delay(0.1)])), [keyboard(0), .delay(0.1)])
     }
 

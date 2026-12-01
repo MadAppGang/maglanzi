@@ -1,4 +1,4 @@
-"""手动管理本地后台进程，不注册登录项或开机服务。"""
+"""Manages the local background process manually; registers no login item or startup service."""
 from __future__ import annotations
 
 from contextlib import contextmanager
@@ -18,7 +18,7 @@ import time
 
 
 def notify_ready(fd):
-    """子进程绑定 HTTP 端口后通知父进程；不通过网页判断进程身份。"""
+    """The child notifies the parent after binding the HTTP port; process identity is never judged through the web page."""
     if fd is not None:
         try:
             os.write(fd, b"READY\n")
@@ -51,14 +51,14 @@ class DaemonManager:
         except FileNotFoundError:
             return None
         except (ValueError, UnicodeError) as exc:
-            raise RuntimeError("后台进程记录损坏；未向任何进程发送信号。") from exc
+            raise RuntimeError("Background process record is corrupt; no process was signalled.") from exc
         if (not isinstance(metadata, dict)
                 or type(metadata.get("pid")) is not int or metadata["pid"] <= 1
                 or type(metadata.get("port")) is not int or not 1 <= metadata["port"] <= 65535
                 or not isinstance(metadata.get("token"), str)
                 or not re.fullmatch(r"[0-9a-f]{64}", metadata["token"])
                 or not isinstance(metadata.get("script"), str)):
-            raise RuntimeError("后台进程记录无效；未向任何进程发送信号。")
+            raise RuntimeError("Background process record is invalid; no process was signalled.")
         return metadata
 
     def _save(self, metadata):
@@ -74,7 +74,7 @@ class DaemonManager:
                 os.unlink(name)
 
     def _matches(self, metadata):
-        """同时检查仓库路径与每次启动生成的随机标记，避免 PID 重用误杀。"""
+        """Check both the repository path and the random token generated on each start, so PID reuse never kills the wrong process."""
         if not metadata or metadata["script"] != self.script:
             return False
         result = subprocess.run(["/bin/ps", "-ww", "-p", str(metadata["pid"]), "-o", "command="],
@@ -114,23 +114,23 @@ class DaemonManager:
         return False
 
     def status(self):
-        # 状态查询不创建目录、锁文件或元数据。
+        # A status query creates no directory, lock file or metadata.
         metadata = self._read()
         if metadata and self._matches(metadata):
-            print(f"后台正在运行（PID {metadata['pid']}）：http://127.0.0.1:{metadata['port']}")
-            print(f"日志：{self.log_path}")
+            print(f"Background service running (PID {metadata['pid']}): http://127.0.0.1:{metadata['port']}")
+            print(f"Log: {self.log_path}")
             return 0
-        print("Olanzi 后台未运行。" + ("原进程记录已失效；未影响其他进程。" if metadata else ""))
+        print("Olanzi background service is not running." + (" The old process record is stale; no other process was affected." if metadata else ""))
         return 1
 
     def start(self, port=8765, demo=False):
         with self._lock():
             metadata = self._read()
             if metadata and self._matches(metadata):
-                print(f"后台已在运行：http://127.0.0.1:{metadata['port']}（PID {metadata['pid']}）")
+                print(f"Background service already running: http://127.0.0.1:{metadata['port']} (PID {metadata['pid']})")
                 return 0
             if not self._port_available(port):
-                print(f"端口 {port} 已被占用。请手动停止原服务，或用 --port 指定其他端口；未停止任何进程。")
+                print(f"Port {port} is already in use. Stop the existing service manually or choose another port with --port; no process was stopped.")
                 return 1
             self.log_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
             log_fd = os.open(self.log_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
@@ -152,28 +152,28 @@ class DaemonManager:
                 metadata = {"pid": child.pid, "port": port, "token": token, "script": self.script}
                 self._save(metadata)
                 if self._wait_ready(child, read_fd):
-                    print(f"后台已启动：http://127.0.0.1:{port}（PID {child.pid}）")
-                    print(f"日志：{self.log_path}")
+                    print(f"Background service started: http://127.0.0.1:{port} (PID {child.pid})")
+                    print(f"Log: {self.log_path}")
                     return 0
-                # 启动失败只清理本次创建的子进程，保留日志供定位；不使用 SIGKILL。
+                # On a failed start, clean up only the child created this time and keep the log for diagnosis; never use SIGKILL.
                 if child.poll() is None:
                     child.send_signal(signal.SIGINT)
                     try:
                         child.wait(timeout=3)
                     except subprocess.TimeoutExpired:
-                        print(f"后台未完成启动且尚未退出。请查看日志：{self.log_path}，然后运行 daemon stop。")
+                        print(f"The background service did not finish starting and has not exited. Check the log: {self.log_path}, then run daemon stop.")
                         return 1
                 self.metadata_path.unlink(missing_ok=True)
-                print(f"后台启动失败，请查看日志：{self.log_path}")
+                print(f"The background service failed to start; check the log: {self.log_path}")
                 return 1
             except BaseException:
-                # 元数据写入失败或父进程被中断时，不遗留无人管理的子进程。
+                # If writing metadata fails or the parent is interrupted, leave no unmanaged child process behind.
                 if child is not None and child.poll() is None:
                     child.send_signal(signal.SIGINT)
                     try:
                         child.wait(timeout=3)
                     except subprocess.TimeoutExpired:
-                        print(f"新建后台尚未退出（PID {child.pid}），请查看日志：{self.log_path}")
+                        print(f"The new background process has not exited (PID {child.pid}); check the log: {self.log_path}")
                 raise
             finally:
                 os.close(log_fd)
@@ -186,10 +186,10 @@ class DaemonManager:
         with self._lock():
             metadata = self._read()
             if not metadata:
-                print("Olanzi 后台未运行。")
+                print("Olanzi background service is not running.")
                 return 0
             if not self._matches(metadata):
-                print("原后台进程已退出或身份不匹配；未向其他进程发送信号。")
+                print("The old background process has exited or its identity does not match; no other process was signalled.")
                 self.metadata_path.unlink(missing_ok=True)
                 return 0
             try:
@@ -200,10 +200,10 @@ class DaemonManager:
             while time.monotonic() < deadline:
                 if not self._matches(metadata):
                     self.metadata_path.unlink(missing_ok=True)
-                    print("后台已停止，设备连接和心跳已关闭。")
+                    print("Background service stopped; the device connection and heartbeat are closed.")
                     return 0
                 time.sleep(0.1)
-            print(f"后台仍在退出中，未强制杀死进程。请查看日志：{self.log_path}，稍后再次运行 daemon stop。")
+            print(f"The background service is still exiting; it was not force-killed. Check the log: {self.log_path}, and run daemon stop again later.")
             return 1
 
 
@@ -216,7 +216,7 @@ def run_daemon(action, port=8765, demo=False):
             return manager.stop()
         if action == "status":
             return manager.status()
-        raise ValueError("未知后台操作")
+        raise ValueError("Unknown background service action")
     except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
-        print(f"无法管理后台服务：{exc}", file=sys.stderr)
+        print(f"Cannot manage the background service: {exc}", file=sys.stderr)
         return 1

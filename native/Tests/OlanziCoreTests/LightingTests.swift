@@ -40,11 +40,11 @@ private final class LightingTransport: DeviceTransport, @unchecked Sendable {
     func readKey(index: Int) throws -> KeyBinding {
         KeyBinding(index: index, entries: [KeyEntry(code: DeviceProtocol.defaultCodes[index])])
     }
-    func writeKey(index: Int, code: UInt8) throws { XCTFail("灯效测试不得写按键") }
+    func writeKey(index: Int, code: UInt8) throws { XCTFail("Lighting tests must not write keys") }
     func readLighting() throws -> DeviceLighting {
         try lock.withLock {
             records.append("read")
-            if attemptedWrite && behavior == .readFailure { throw DeviceProtocolError.message("回读失败测试") }
+            if attemptedWrite && behavior == .readFailure { throw DeviceProtocolError.message("Readback failure test") }
             return value
         }
     }
@@ -53,7 +53,7 @@ private final class LightingTransport: DeviceTransport, @unchecked Sendable {
             records.append("write")
             XCTAssertTrue(expected.differingFields(from: value, ignoringKnobBrightness: true).isEmpty)
             attemptedWrite = true
-            if behavior == .writeFailure { throw DeviceProtocolError.message("写入失败测试") }
+            if behavior == .writeFailure { throw DeviceProtocolError.message("Write failure test") }
             if behavior != .mismatch {
                 let previous = value.lights[3].alwaysOnBrightness
                 if setKnobBrightness || desired.lights[3].alwaysOnBrightness != expected.lights[3].alwaysOnBrightness {
@@ -185,12 +185,12 @@ final class LightingTests: XCTestCase {
                        online: Bool = true) throws -> DeviceSnapshot {
         let snapshots = LightingSnapshots()
         let service = NativeDeviceService(demo: false, transportFactory: { transport },
-            loadHostKeymap: { nil }, saveHostKeymap: { _ in XCTFail("灯效不应保存主机按键配置") },
+            loadHostKeymap: { nil }, saveHostKeymap: { _ in XCTFail("Lighting must not save the host key configuration") },
             bridgeFactory: { VendorKeyBridge(permissions: { (true, true) }, emit: { _, _, _ in }) },
             onChange: { snapshots.append($0) })
         service.start()
         defer {
-            let stopped = expectation(description: "灯效服务结束")
+            let stopped = expectation(description: "Lighting service stopped")
             service.stop { stopped.fulfill() }
             wait(for: [stopped], timeout: 2)
         }
@@ -232,7 +232,7 @@ final class LightingTests: XCTestCase {
             XCTAssertNotNil(result.lightingResult?.error)
             if behavior == .mismatch {
                 XCTAssertNil(result.lightingError)
-                XCTAssertEqual(result.lightingFailureFields, ["全亮亮度"])
+                XCTAssertEqual(result.lightingFailureFields, ["All On Brightness"])
             } else { XCTAssertNotNil(result.lightingError) }
             XCTAssertEqual(result.lighting, behavior == .readFailure ? nil : original)
         }
@@ -242,9 +242,9 @@ final class LightingTests: XCTestCase {
         let actual = try DeviceProtocol.parseLighting(lightingReply)
         var desired = actual
         desired.lights[3].alwaysOnBrightness = 8
-        XCTAssertEqual(desired.differingFields(from: actual), ["旋钮常亮亮度"])
+        XCTAssertEqual(desired.differingFields(from: actual), ["Knob always-on brightness"])
         desired.lights[0].breatheBrightness = 7
-        XCTAssertEqual(desired.differingFields(from: actual), ["键 1呼吸亮度", "旋钮常亮亮度"])
+        XCTAssertEqual(desired.differingFields(from: actual), ["Key 1 breathing brightness", "Knob always-on brightness"])
         XCTAssertEqual(actual.differingFields(from: actual), [])
     }
 
@@ -266,7 +266,7 @@ final class LightingTests: XCTestCase {
         let transport = LightingTransport(value: original, behavior: .mismatch)
         let result = try apply(transport: transport, expected: original, desired: desired)
         XCTAssertNotNil(result.lightingResult?.error)
-        XCTAssertEqual(result.lightingFailureFields, ["旋钮常亮亮度"])
+        XCTAssertEqual(result.lightingFailureFields, ["Knob always-on brightness"])
         XCTAssertNil(result.lightingKnobBrightnessConfirmation)
     }
 

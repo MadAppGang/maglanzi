@@ -1,11 +1,20 @@
 import AppKit
 import Combine
 import OlanziCore
+import OlanziVoice
 
 enum AssignmentGesture: String, CaseIterable, Identifiable {
-    case press = "单击"
-    case doublePress = "双击"
-    case longPress = "长按"
+    case press = "Single"
+    case doublePress = "Double"
+    case longPress = "Long press"
+    var id: Self { self }
+}
+
+/// The three slots of a gesture. The before and after slots share the action palette with the main action.
+enum ActionStage: String, CaseIterable, Identifiable {
+    case before = "Before"
+    case main = "Action"
+    case after = "After"
     var id: Self { self }
 }
 
@@ -13,14 +22,21 @@ enum AssignmentGesture: String, CaseIterable, Identifiable {
 final class AppModel: ObservableObject {
     @Published var device = DeviceSnapshot()
     @Published var selected = 0 {
-        didSet { if selected >= 4 { gesture = .press } }
+        didSet {
+            if selected >= 4 { gesture = .press }
+            stage = .main
+        }
     }
-    @Published var gesture: AssignmentGesture = .press
+    @Published var gesture: AssignmentGesture = .press {
+        didSet { stage = .main }
+    }
+    @Published var stage = ActionStage.main
     @Published var selectedLayer = 0 {
         didSet { gesture = .press }
     }
     @Published private(set) var draft: HostKeymap?
-    @Published var page = 0 {
+    /// History opens first.
+    @Published var page = 3 {
         didSet {
             guard page == 2, oldValue != 2 else { return }
             lightingReadPending = lightingDraft == nil
@@ -55,7 +71,7 @@ final class AppModel: ObservableObject {
     }
     var lightingFailureText: String? {
         guard !lightingFeedbackDismissed, !device.lightingFailureFields.isEmpty else { return nil }
-        return lf("未生效：%@", device.lightingFailureFields.map { l($0) }.joined(separator: l("，")))
+        return lf("Not applied: %@", device.lightingFailureFields.map { l($0) }.joined(separator: l(", ")))
     }
     var lightingErrorText: String? { lightingFeedbackDismissed ? nil : device.lightingError.map(displayError) }
     func editLighting(_ edit: (inout DeviceLighting) -> Void) {
@@ -90,14 +106,7 @@ final class AppModel: ObservableObject {
         didChange?()
     }
     func resumeHeartbeat() { service.resumeHeartbeat() }
-    @Published var language: AppLanguage {
-        didSet {
-            guard language != oldValue else { return }
-            if !demo { defaults.set(language.rawValue, forKey: "nativeAppLanguage") }
-            didChange?()
-        }
-    }
-    // 保留消息来源，切换语言时重新渲染，避免草稿或诊断被清空。
+    // Keep the message source so it re-renders instead of clearing drafts or diagnostics.
     private struct Message {
         let id = UUID()
         let source: String
@@ -116,8 +125,8 @@ final class AppModel: ObservableObject {
     var noticeID: UUID? { noticeMessage?.id }
     var noticeSymbol: String {
         switch noticeMessage?.source {
-        case "键位已保存到本机。", "已保存提交的配置，后续编辑仍保留在草稿中。",
-             "配置已保存在这台 Mac。", "演示配置已保存，退出后清除。", "系统权限已就绪。":
+        case "Keys saved to this Mac.", "The submitted configuration was saved. Later edits remain in your draft.",
+             "Profile saved on this Mac.", "Demo profile saved. It will be cleared when you quit.", "System permissions are ready.":
             return "checkmark.circle.fill"
         default: return "info.circle"
         }
@@ -126,60 +135,99 @@ final class AppModel: ObservableObject {
     @Published private(set) var polledPermissions: FnStatus?
     @Published var profiles: [HostProfile] = []
     private var submitted: HostKeymap?
+    private var submittedProfile: UUID?
+    private var profilesRequestID: UUID?
+    /// The app profile shown in the editor; nil is the default actions.
+    @Published private(set) var editingProfile: UUID?
     private(set) var submittedID: UUID?
     private let defaults: UserDefaults
     private let readPermissions: () -> FnStatus
     private let permissionPollInterval: TimeInterval
     private var permissionTimer: Timer?
     let demo: Bool
+    enum OnAirState: Equatable { case off, loading, ready([String]), nothingLocal, failed(String) }
+    /// Keeps the local models of the dictation actions loaded.
+    @Published private(set) var onAir: Bool
+    @Published private(set) var onAirState = OnAirState.off
+    private var onAirPresets: [DictationPreset]?
+    private var onAirTask: Task<Void, Never>?
+    /// Kept recordings being transcribed again.
+    @Published private(set) var transcribing: Set<UUID> = []
+    let history: DictationHistory
+    let fixes: DictationFixes
+    let voice: VoiceServices
+    let monitor = DictationMonitor()
+    let layers = LayerMonitor()
+    let localModels: LocalModelStore
+    let meetings: MeetingCenter
     var didChange: (() -> Void)?
-    private lazy var service = NativeDeviceService(demo: demo, heartbeatIdleTimeout: heartbeatIdleMinutes == 0 ? nil : TimeInterval(heartbeatIdleMinutes * 60)) { [weak self] snapshot in
+    private lazy var service = NativeDeviceService(demo: demo, heartbeatIdleTimeout: heartbeatIdleMinutes == 0 ? nil : TimeInterval(heartbeatIdleMinutes * 60),
+                                                   environment: ActionEnvironment(startDictation: startDictation)) { [weak self] snapshot in
         DispatchQueue.main.async { self?.receive(snapshot) }
     }
 
-    init(demo: Bool, language: AppLanguage? = nil, defaults: UserDefaults = .standard,
+    /// Called on the device thread; the history changes on the main thread.
+    private var startDictation: (DictationPreset) -> DictationJob {
+        let history = history
+        let monitor = monitor
+        let fixes = fixes
+        // The main queue keeps a result ahead of its delivery step.
+        let observer = DictationObserver(
+            onProgress: { monitor.receive($0) },
+            onResult: { result in DispatchQueue.main.async { MainActor.assumeIsolated { history.add(result) } } },
+            onStep: { id, step in DispatchQueue.main.async { MainActor.assumeIsolated { history.add(step, to: id) } } })
+        return { preset in VoiceDictation.start(fixes.apply(preset), observer: observer) }
+    }
+
+    init(demo: Bool, defaults: UserDefaults = .standard,
          permissionPollInterval: TimeInterval = 1,
          readPermissions: @escaping () -> FnStatus = { InputPermission.currentStatus() }) {
         self.demo = demo
         self.defaults = defaults
+        history = DictationHistory(url: demo ? nil : DictationHistory.defaultURL, defaults: defaults)
+        fixes = DictationFixes(url: demo ? nil : DictationFixes.defaultURL)
+        voice = demo ? .demo() : .native
+        localModels = LocalModelStore(directory: demo ? nil : LocalModels.directory)
+        meetings = MeetingCenter(store: MeetingStore(url: demo ? FileManager.default.temporaryDirectory
+            .appendingPathComponent("olanzi-demo-\(UUID().uuidString)/meetings.json") : MeetingStore.defaultURL), defaults: defaults)
         let idleMinutes = demo ? 0 : defaults.integer(forKey: "nativeHeartbeatIdleMinutes")
         self.heartbeatIdleMinutes = Self.heartbeatIdleMinutesOptions.contains(idleMinutes) ? idleMinutes : 0
-        self.language = language ?? defaults.string(forKey: "nativeAppLanguage").flatMap(AppLanguage.init(rawValue:)) ?? .system
         self.permissionPollInterval = permissionPollInterval
         self.readPermissions = readPermissions
+        onAir = !demo && defaults.bool(forKey: "localModelsOnAir")
         guard !demo else { return }
-        // 新格式单独保存，迁移时保留原列表，旧版本仍能读取自己的配置。
+        // The new format is stored separately. Migration keeps the original list so older versions can still read their config.
         let stored = defaults.data(forKey: "nativeHostProfiles") ?? defaults.data(forKey: "nativeProfiles")
         if let stored {
             do {
                 guard let items = try JSONSerialization.jsonObject(with: stored) as? [Any] else {
-                    throw NSError(domain: "Olanzi", code: 1,
-                                  userInfo: [NSLocalizedDescriptionKey: "配置列表必须是 JSON 数组。"])
+                    throw NSError(domain: "Molanzi", code: 1,
+                                  userInfo: [NSLocalizedDescriptionKey: "The profile list must be a JSON array."])
                 }
-                // 每项独立迁移，单个不受支持的旧键码不能阻止其余配置载入。
+                // Migrate each entry on its own so one unsupported legacy key code can't block the rest from loading.
                 profiles = items.compactMap { item in
                     guard let data = try? JSONSerialization.data(withJSONObject: item, options: [.fragmentsAllowed]) else { return nil }
                     return try? JSONDecoder().decode(HostProfile.self, from: data)
                 }
                 if profiles.count != items.count {
                     preserveProfileSource(stored)
-                    notice = "部分配置包含不支持的键码或格式，未载入；原始列表已备份保留。"
+                    notice = "Some profiles contain unsupported key codes or formats and were not loaded. The original list was backed up."
                 }
                 if defaults.data(forKey: "nativeHostProfiles") == nil { persistProfiles() }
             } catch {
                 preserveProfileSource(stored)
-                setNotice("无法读取本地配置列表，原始数据已备份保留：%@", error.localizedDescription)
+                setNotice("Could not read the local profile list. The original data was backed up: %@", error.localizedDescription)
             }
         }
     }
     deinit { permissionTimer?.invalidate() }
-    var localizer: AppLocalizer { AppLocalizer(language: language) }
+    var localizer: AppLocalizer { AppLocalizer() }
     func l(_ source: String) -> String { localizer.text(source) }
     func lf(_ source: String, _ arguments: CVarArg...) -> String { localizer.format(source, arguments: arguments) }
     func displayError(_ raw: String) -> String { localizer.diagnostic(raw) }
     func gestureTitle(_ gesture: AssignmentGesture) -> String { l(gesture.rawValue) }
     func controlName(_ index: Int) -> String {
-        l(KeyCatalog.controlNames.indices.contains(index) ? KeyCatalog.controlNames[index] : "未知控件")
+        l(KeyCatalog.controlNames.indices.contains(index) ? KeyCatalog.controlNames[index] : "Unknown Control")
     }
     func categoryTitle(_ category: String) -> String { l(category) }
     func keyLabel(_ code: UInt8?) -> String { l(KeyCatalog.label(code)) }
@@ -187,30 +235,37 @@ final class AppModel: ObservableObject {
         noticeMessage = Message(source: source, arguments: arguments)
     }
     var online: Bool { device.connected && device.online == true }
-    // 独立轮询是欢迎页的权限来源，旧设备快照不能把新授权状态覆盖回去。
+    // The independent poll is the welcome page's source of truth for permissions; a stale device snapshot must not overwrite a newer grant.
     var permissionStatus: FnStatus { polledPermissions ?? device.fn }
     var needsPermissionSetup: Bool { !demo && !permissionStatus.missingPermissions.isEmpty }
     var isCheckingPermissions: Bool { !demo && permissionStatus.accessibilityPermission == nil }
-    var keymap: HostKeymap? { draft ?? device.hostKeymap ?? (device.hostConfigurationMissing ? .defaultKeymap : nil) }
+    var keymap: HostKeymap? { draft ?? savedKeymap ?? (editingDefault && device.hostConfigurationMissing ? .defaultKeymap : nil) }
+    /// The saved actions of the profile being edited.
+    var savedKeymap: HostKeymap? { Self.saved(editingProfile, in: device) }
+    private var editingDefault: Bool { editingProfile == nil }
+    private static func saved(_ profile: UUID?, in snapshot: DeviceSnapshot) -> HostKeymap? {
+        guard let profile else { return snapshot.hostKeymap }
+        return snapshot.appProfiles.first { $0.id == profile }?.keymap
+    }
     var canEdit: Bool { keymap != nil }
-    var hasDraft: Bool { draft != nil || device.hostConfigurationMissing }
+    var hasDraft: Bool { draft != nil || (editingDefault && device.hostConfigurationMissing) }
     var applying: Bool { submitted != nil }
     var dirtyCount: Int { (0..<6).filter { isDirty($0) }.count }
     var timingsChanged: Bool {
-        guard let draft, let saved = device.hostKeymap else { return false }
+        guard let draft, let saved = savedKeymap else { return false }
         return draft.doublePressWindow != saved.doublePressWindow || draft.longPressThreshold != saved.longPressThreshold
     }
     var status: String {
-        if demo { return l("演示模式") }
-        if !device.connected { return l("等待接收器") }
-        if device.heartbeatPausedForInactivity { return l("因空闲已停止保活") }
-        return l(device.online == true ? "Vibe Key 已连接" : device.online == false ? "设备离线 / 休眠" : "正在确认设备状态")
+        if demo { return l("Demo Mode") }
+        if !device.connected { return l("Waiting for Receiver") }
+        if device.heartbeatPausedForInactivity { return l("Keepalive stopped due to inactivity") }
+        return l(device.online == true ? "Vibe Key Connected" : device.online == false ? "Device Offline / Asleep" : "Checking Device Status")
     }
     var batteryText: String {
-        guard online, let battery = device.battery else { return l("电量 —") }
+        guard online, let battery = device.battery else { return l("Battery —") }
         let value = battery.percentage.map { "\($0)%" }
             ?? String(format: "%.2f V", Double(battery.millivolts) / 1000)
-        return battery.isCharging == true ? lf("%@ · 充电中", value) : value
+        return battery.isCharging == true ? lf("%@ · Charging", value) : value
     }
     var batterySymbol: String {
         if online, device.battery?.isCharging == true { return "battery.100percent.bolt" }
@@ -225,18 +280,19 @@ final class AppModel: ObservableObject {
     }
     var batteryLow: Bool { online && (device.battery?.percentage.map { $0 <= 20 } ?? false) }
     var batteryHelp: String {
-        guard online else { return l("设备恢复在线后自动读取电量") }
-        if let error = device.batteryError { return lf("暂时无法读取电量，将自动重试：%@", displayError(error)) }
-        guard let battery = device.battery else { return l("正在读取电量") }
-        var detail = lf("电池电压 %.3f V · 每 20 秒自动刷新", Double(battery.millivolts) / 1000)
+        guard online else { return l("Battery readings resume when the device is online") }
+        if let error = device.batteryError { return lf("Could not read the battery. Retrying automatically: %@", displayError(error)) }
+        guard let battery = device.battery else { return l("Reading battery") }
+        var detail = lf("Battery voltage %.3f V · Refreshes every 20 seconds", Double(battery.millivolts) / 1000)
         if let updated = device.batteryUpdatedAt {
-            detail += lf(" · 更新于 %@", updated.formatted(.dateTime.hour().minute().second().locale(localizer.locale)))
+            detail += lf(" · Updated at %@", updated.formatted(.dateTime.hour().minute().second().locale(localizer.locale)))
         }
         return detail
     }
     func start() { startPermissionMonitoring(); service.start() }
     func stop(completion: @escaping @Sendable () -> Void) {
         stopPermissionMonitoring()
+        meetings.stop()
         service.stop(completion: completion)
     }
     func startPermissionMonitoring() {
@@ -250,7 +306,7 @@ final class AppModel: ObservableObject {
         }
         timer.tolerance = min(0.1, permissionPollInterval / 10)
         permissionTimer = timer
-        // common 模式避免菜单/窗口交互暂停检测；不依赖设备查询或窗口重新激活。
+        // Common mode keeps checks running during menu or window interaction, without relying on device queries or window reactivation.
         RunLoop.main.add(timer, forMode: .common)
     }
     func stopPermissionMonitoring() {
@@ -266,7 +322,7 @@ final class AppModel: ObservableObject {
             readLightingIfNeeded()
             if !needsPermissionSetup { permissionMessage = nil }
         }
-        // 不把每秒检查堆进设备任务队列，只有变化或用户回到应用时才强制复查。
+        // Don't pile per-second checks onto the device queue; force a recheck only on a change or when the user returns to the app.
         if changed || forceRuntimeRefresh { service.checkFnPermissions() }
     }
     func connect() { service.connect() }
@@ -277,20 +333,20 @@ final class AppModel: ObservableObject {
     func refreshPermissions() { pollPermissions(forceRuntimeRefresh: true) }
     func revealApplication() { NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL]) }
     var permissionButtonTitle: String {
-        guard let permission = permissionStatus.missingPermissions.first else { return l("检查权限") }
-        return lf("打开%@设置", l(permission.title))
+        guard let permission = permissionStatus.missingPermissions.first else { return l("Check Permissions") }
+        return lf("Open %@ Settings", l(permission.title))
     }
     func requestPermissions() {
         guard !demo else { return }
         permissionMessage = nil
         guard let permission = permissionStatus.missingPermissions.first else {
-            notice = "系统权限已就绪。"; return
+            notice = "System permissions are ready."; return
         }
-        // 权限请求不等待设备线程，离线时同样可以授权。
+        // Permission requests don't wait for the device thread, so they also work while the device is offline.
         permission.requestAccess()
         refreshPermissions()
         if !NSWorkspace.shared.open(permission.settingsURL) {
-            permissionMessage = Message(source: "无法打开系统设置。请手动进入“隐私与安全性 → %@”，允许 Olanzi。", arguments: [permission.title])
+            permissionMessage = Message(source: "Could not open System Settings. Go to Privacy & Security → %@ and allow Molanzi.", arguments: [permission.title])
         }
     }
     var layerIDs: [Int] { [0, 1, 2, 3] }
@@ -324,13 +380,13 @@ final class AppModel: ObservableObject {
         value.inheritedGestures.insert(target)
         switch target {
         case .press:
-            value.press = []; value.pressAction = nil
+            value.press = []; value.pressAction = nil; value.pressHooks = nil
             value.pressBehavior = .hold; value.pressTapCount = 2
         case .doublePress:
-            value.doublePress = nil; value.doublePressAction = nil
+            value.doublePress = nil; value.doublePressAction = nil; value.doublePressHooks = nil
             value.doublePressBehavior = .tap; value.doublePressTapCount = 2
         case .longPress:
-            value.longPress = nil; value.longPressAction = nil
+            value.longPress = nil; value.longPressAction = nil; value.longPressHooks = nil
             value.longPressBehavior = .hold; value.longPressTapCount = 2
         }
         if selected >= 4 || value.inheritedGestures == Set(ControlGesture.allCases) {
@@ -342,9 +398,147 @@ final class AppModel: ObservableObject {
         updateDraft(map)
     }
     func clearAction() {
+        // Without a main action, before and after actions can't remain on their own.
+        if hooks() != nil { editControl(selected) { Self.setHooks(nil, gesture: selected >= 4 ? .press : gesture, control: &$0) } }
         if selected >= 4 || gesture == .press { assign([KeyEntry(code: 0)]) }
         else { disableGesture() }
     }
+    /// Clears the current gesture's action and its before and after actions in one step.
+    func clearActionAndHooks() {
+        guard canEdit else { return }
+        let target = selected >= 4 ? AssignmentGesture.press : gesture
+        editControl(selected, gesture: target) { control in
+            Self.setHooks(nil, gesture: target, control: &control)
+            switch target {
+            case .press:
+                control.press = [KeyEntry(code: 0)]; control.pressAction = nil
+                if control.pressBehavior == .repeatWhileHeld { control.pressBehavior = .hold }
+            case .doublePress:
+                control.doublePress = nil; control.doublePressAction = nil
+                if control.doublePressBehavior == .repeatWhileHeld { control.doublePressBehavior = .tap }
+            case .longPress:
+                control.longPress = nil; control.longPressAction = nil
+                if control.longPressBehavior == .repeatWhileHeld { control.longPressBehavior = .hold }
+            }
+        }
+    }
+    var canClearAction: Bool {
+        guard canEdit else { return false }
+        return hooks() != nil || isInherited(selected, gesture: gesture) || !isEmptyAction(selected, gesture: gesture)
+    }
+    private static func setHooks(_ hooks: GestureHooks?, gesture: AssignmentGesture, control: inout ControlActionMap) {
+        let value = hooks?.isEmpty == false ? hooks : nil
+        switch gesture {
+        case .press: control.pressHooks = value
+        case .doublePress: control.doublePressHooks = value
+        case .longPress: control.longPressHooks = value
+        }
+    }
+    func hooks(index: Int? = nil, gesture: AssignmentGesture? = nil) -> GestureHooks? {
+        let index = index ?? selected
+        guard let control = control(index) else { return nil }
+        switch index >= 4 ? AssignmentGesture.press : (gesture ?? self.gesture) {
+        case .press: return control.pressHooks
+        case .doublePress: return control.doublePressHooks
+        case .longPress: return control.longPressHooks
+        }
+    }
+    var canUseHooks: Bool {
+        let target = selected >= 4 ? AssignmentGesture.press : gesture
+        guard canEdit, !isEmptyAction(selected, gesture: target), let action = action(selected, gesture: target) else { return false }
+        if case .momentaryLayer = action { return false }
+        return true
+    }
+    @discardableResult
+    func setHook(_ action: HostAction?, post: Bool) -> Bool {
+        guard canUseHooks else { return false }
+        let target = selected >= 4 ? AssignmentGesture.press : gesture
+        var value = hooks() ?? GestureHooks()
+        if post { value.post = action; value.postTapCount = nil } else { value.pre = action; value.preTapCount = nil }
+        return editControl(selected, gesture: target) { Self.setHooks(value, gesture: target, control: &$0) }
+    }
+    /// Falls back to the main action when it doesn't support before and after actions.
+    var activeStage: ActionStage { canUseHooks ? stage : .main }
+    func stageAction(_ stage: ActionStage) -> HostAction? {
+        switch stage {
+        case .before: return hooks()?.pre
+        case .main: return assignedAction(selected, gesture: selected >= 4 ? .press : gesture)
+        case .after: return hooks()?.post
+        }
+    }
+    func stageIsEmpty(_ stage: ActionStage) -> Bool {
+        stage == .main ? isEmptyAction(selected, gesture: selected >= 4 ? .press : gesture) : stageAction(stage) == nil
+    }
+    /// The selected palette item. An inherited main action isn't shown as selected.
+    var selectedStageAction: HostAction? {
+        if activeStage == .main, isInherited(selected, gesture: gesture) { return nil }
+        return stageAction(activeStage)
+    }
+    var stageEntries: [KeyEntry]? {
+        if case .keyboard(let entries) = stageAction(activeStage) { return entries }
+        return nil
+    }
+    func stageAccepts(_ action: HostAction) -> Bool {
+        guard canEdit else { return false }
+        switch keymap?.resolve(action) ?? action {
+        case .momentaryLayer: return activeStage == .main && selected < 4
+        case .dictation: return activeStage == .main
+        default: return true
+        }
+    }
+    @discardableResult
+    func assignToStage(_ action: HostAction) -> Bool {
+        switch activeStage {
+        case .main: return assignAction(action)
+        case .before: return setHook(action, post: false)
+        case .after: return setHook(action, post: true)
+        }
+    }
+    /// Clearing the main action also clears before and after; clearing before or after clears only that slot.
+    func clearStage() {
+        switch activeStage {
+        case .main: clearActionAndHooks()
+        case .before: setHook(nil, post: false)
+        case .after: setHook(nil, post: true)
+        }
+    }
+    var canClearStage: Bool { activeStage == .main ? canClearAction : stageAction(activeStage) != nil }
+    var stageBehaviors: [LongPressBehavior] {
+        if activeStage == .main { return availableActionBehaviors }
+        return stageEntries == nil ? [] : [.tap, .burst]
+    }
+    private var hookTapCount: Int? { activeStage == .before ? hooks()?.preTapCount : hooks()?.postTapCount }
+    var stageBehavior: LongPressBehavior {
+        activeStage == .main ? actionBehavior() : hookTapCount == nil ? .tap : .burst
+    }
+    var stageTapCount: Int { activeStage == .main ? actionTapCount() : hookTapCount ?? 2 }
+    @discardableResult
+    func setStageBehavior(_ behavior: LongPressBehavior) -> Bool {
+        if activeStage == .main { return setActionBehavior(behavior) }
+        guard stageBehaviors.contains(behavior) else { return false }
+        return setHookTapCount(behavior == .burst ? hookTapCount ?? 2 : nil)
+    }
+    @discardableResult
+    func setStageTapCount(_ count: Int) -> Bool {
+        if activeStage == .main { return setActionTapCount(count) }
+        guard hookTapCount != nil, (2...20).contains(count) else { return false }
+        return setHookTapCount(count)
+    }
+    private func setHookTapCount(_ count: Int?) -> Bool {
+        guard stageEntries != nil, var value = hooks() else { return false }
+        let target = selected >= 4 ? AssignmentGesture.press : gesture
+        if activeStage == .before { value.preTapCount = count } else { value.postTapCount = count }
+        return editControl(selected, gesture: target) { Self.setHooks(value, gesture: target, control: &$0) }
+    }
+    var stageHelp: String {
+        switch activeStage {
+        case .before: return l("The before action must succeed within 5 seconds or the main action is cancelled. Releasing early also cancels it.")
+        case .main: return actionBehaviorHelp
+        case .after: return "Runs after the action has finished, also when the device disconnects or the Mac sleeps."
+        }
+    }
+    /// Library actions that can be used as combo members.
+    var comboItems: [NamedHostAction] { libraryItems.filter { $0.kind != "dictation" && $0.kind != "combo" } }
     func isLayerSwitch(_ index: Int) -> Bool {
         if case .momentaryLayer = control(index)?.effectivePress { return true }
         return false
@@ -356,7 +550,7 @@ final class AppModel: ObservableObject {
         if map.layers[position].controls.isEmpty { map.layers.remove(at: position) }
         updateDraft(map)
     }
-    /// 编辑非基础层时只展开当前手势的继承值，其他手势继续继承。
+    /// When editing a non-base layer, only the current gesture's inherited value is materialized; other gestures keep inheriting.
     @discardableResult
     private func editControl(_ index: Int, gesture: AssignmentGesture? = nil, _ edit: (inout ControlActionMap) -> Void) -> Bool {
         guard canEdit, layerIDs.contains(selectedLayer), var map = keymap, let resolved = control(index) else { return false }
@@ -366,18 +560,18 @@ final class AppModel: ObservableObject {
             control = ControlActionMap(index: index, press: [], inheritedGestures: Set(ControlGesture.allCases))
         }
         let target = index >= 4 ? AssignmentGesture.press : (gesture ?? self.gesture)
-        // 编辑继承动作的输出方式时，仅复制当前手势，避免把其它继承项的旧库引用存成覆盖。
+        // When editing the output mode of an inherited action, copy only the current gesture so other inherited entries don't get stale library references saved as overrides.
         if control.inheritedGestures.remove(controlGesture(target)) != nil {
             switch target {
             case .press:
                 control.press = resolved.press; control.pressAction = resolved.pressAction
-                control.pressBehavior = resolved.pressBehavior; control.pressTapCount = resolved.pressTapCount
+                control.pressBehavior = resolved.pressBehavior; control.pressTapCount = resolved.pressTapCount; control.pressHooks = resolved.pressHooks
             case .doublePress:
                 control.doublePress = resolved.doublePress; control.doublePressAction = resolved.doublePressAction
-                control.doublePressBehavior = resolved.doublePressBehavior; control.doublePressTapCount = resolved.doublePressTapCount
+                control.doublePressBehavior = resolved.doublePressBehavior; control.doublePressTapCount = resolved.doublePressTapCount; control.doublePressHooks = resolved.doublePressHooks
             case .longPress:
                 control.longPress = resolved.longPress; control.longPressAction = resolved.longPressAction
-                control.longPressBehavior = resolved.longPressBehavior; control.longPressTapCount = resolved.longPressTapCount
+                control.longPressBehavior = resolved.longPressBehavior; control.longPressTapCount = resolved.longPressTapCount; control.longPressHooks = resolved.longPressHooks
             }
         }
         edit(&control)
@@ -385,7 +579,7 @@ final class AppModel: ObservableObject {
             guard let position = map.controls.firstIndex(where: { $0.index == index }) else { return false }
             map.controls[position] = control
         } else {
-            // 四个层始终可用；只在实际编辑时保存该层的覆盖。
+            // All four layers are always available; a layer's overrides are saved only once it is actually edited.
             if !map.layers.contains(where: { $0.id == selectedLayer }) {
                 map.layers.append(HostLayer(id: selectedLayer))
             }
@@ -400,14 +594,14 @@ final class AppModel: ObservableObject {
         return true
     }
     func isDirty(_ index: Int) -> Bool {
-        if device.hostConfigurationMissing { return true }
+        if editingDefault && device.hostConfigurationMissing { return true }
         guard let draft else { return false }
         let current = draft.control(index: index, layer: selectedLayer)
-        guard current == device.hostKeymap?.control(index: index, layer: selectedLayer) else { return true }
+        guard current == savedKeymap?.control(index: index, layer: selectedLayer) else { return true }
         guard let current else { return false }
         return zip(ControlGesture.allCases, [current.effectivePress, current.effectiveDoublePress, current.effectiveLongPress]).contains { gesture, action in
             guard !current.inheritedGestures.contains(gesture), case .library(let id) = action else { return false }
-            return draft.actionLibrary.first(where: { $0.id == id }) != device.hostKeymap?.actionLibrary.first(where: { $0.id == id })
+            return draft.actionLibrary.first(where: { $0.id == id }) != savedKeymap?.actionLibrary.first(where: { $0.id == id })
         }
     }
     func action(_ index: Int, gesture: AssignmentGesture = .press) -> HostAction? {
@@ -426,14 +620,18 @@ final class AppModel: ObservableObject {
         return entries
     }
     func actionLabel(_ action: HostAction?) -> String {
-        guard let action else { return l("关闭") }
+        guard let action else { return l("Off") }
         switch action {
         case .momentaryLayer(let id): return "MO(\(id))"
         case .keyboard(let entries): return actionLabel(entries: entries)
-        case .application(let target): return lf("切换到 %@", target.name)
-        case .macro(let steps): return lf("宏 · %d 步", steps.count)
+        case .application(let target): return lf("Switch to %@", target.name)
+        case .macro(let steps): return lf("Macro · %d steps", steps.count)
+        case .script(let script): return l(script.language == .shell ? "Shell script" : "AppleScript")
+        case .shortcut(let target): return lf("Shortcut · %@", target.name)
+        case .combo(let combo): return lf(combo.mode == .sequence ? "Run %d actions one by one" : "Run %d actions at once", combo.items.count)
+        case .dictation: return l("Dictation")
         case .library(let id):
-            guard let item = libraryItems.first(where: { $0.id == id }) else { return l("引用的功能不存在，请重新选择。") }
+            guard let item = libraryItems.first(where: { $0.id == id }) else { return l("The referenced action was not found. Select another action.") }
             return libraryItemLabel(item)
         }
     }
@@ -442,21 +640,21 @@ final class AppModel: ObservableObject {
         return values[0].code
     }
     func label(_ index: Int, gesture: AssignmentGesture = .press) -> String {
-        guard canEdit else { return l("本机配置未就绪") }
+        guard canEdit else { return l("Local configuration not ready") }
         return actionLabel(assignedAction(index, gesture: gesture))
     }
     static func actionLabel(_ entries: [KeyEntry]?) -> String {
-        guard let entries else { return "关闭" }
+        guard let entries else { return "Off" }
         let active = entries.filter { $0.code != 0 }
-        guard !active.isEmpty else { return "不执行动作" }
+        guard !active.isEmpty else { return "No action" }
         return active.map { KeyCatalog.label($0.code) }.joined(separator: " + ")
     }
     func actionLabel(entries: [KeyEntry]?) -> String {
-        guard let entries else { return l("关闭") }
+        guard let entries else { return l("Off") }
         let active = entries.filter { $0.code != 0 }
-        guard !active.isEmpty else { return l("不执行动作") }
+        guard !active.isEmpty else { return l("No action") }
         guard active.count > 1 else { return keyLabel(active[0].code) }
-        // 左修饰键使用熟悉的快捷键符号；右修饰键保留名称，不能静默丢掉左右语义。
+        // Left modifiers use the familiar shortcut symbols; right modifiers keep their names so the left/right distinction isn't silently lost.
         let modifiers: [(UInt8, String)] = [(0xE0, "⌃"), (0xE1, "⇧"), (0xE2, "⌥"), (0xE3, "⌘")]
         let symbols = modifiers.filter { code, _ in active.contains { $0.type == 2 && $0.code == code } }
             .map(\.1).joined()
@@ -468,36 +666,38 @@ final class AppModel: ObservableObject {
     func extendedLabel(_ index: Int) -> String? {
         guard index < 4, let control = control(index) else { return nil }
         var labels: [String] = []
-        if let action = control.effectiveDoublePress { labels.append(lf("双击 %@", actionLabel(action))) }
-        if let action = control.effectiveLongPress { labels.append(lf("长按 %@", actionLabel(action))) }
+        if let action = control.effectiveDoublePress { labels.append(lf("Double: %@", actionLabel(action))) }
+        if let action = control.effectiveLongPress { labels.append(lf("Long press: %@", actionLabel(action))) }
         return labels.isEmpty ? nil : labels.joined(separator: " · ")
     }
     var fnBehaviorHint: String? {
         guard selected < 4,
               entries(selected, gesture: gesture)?.contains(where: { $0.type == 2 && $0.code == 1 }) == true else { return nil }
         switch actionBehavior() {
-        case .tap: return l("手势判定后短按一次 Fn，继续按住不会重复触发。")
-        case .burst: return lf("手势判定后连按 Fn %d 次；松开后仍完成本组。", actionTapCount())
+        case .tap: return l("Tap Fn once after recognizing the gesture. Continuing to hold does not retrigger it.")
+        case .burst: return lf("Tap Fn %d times after recognizing the gesture. The group finishes after physical release.", actionTapCount())
+        case .repeatWhileHeld: return repeatHelp
         case .hold: break
         }
         if gesture == .longPress {
             switch longPressBehavior() {
-            case .hold: return l("达到长按阈值后按住 Fn，物理按键松开时释放。")
-            case .tap: return l("达到长按阈值后短按一次 Fn；继续按住不会重复触发。")
-            case .burst: return lf("达到长按阈值后连按 Fn %d 次；松开后仍完成本组，继续按住不会重复。", longPressTapCount())
+            case .hold: return l("Fn starts holding at the long-press threshold and releases with the physical key.")
+            case .tap: return l("Tap Fn once at the long-press threshold. Continuing to hold does not repeat it.")
+            case .burst: return lf("Tap Fn %d times after the long-press threshold. Releasing the control still completes the sequence; continuing to hold does not repeat it.", longPressTapCount())
+            case .repeatWhileHeld: return repeatHelp
             }
         }
         if gesture == .press, let control = control(selected), control.effectiveDoublePress == nil, control.effectiveLongPress == nil {
-            return l("Fn 跟随物理按键持续按住，松开时释放。按住呼出输入法无需额外设置长按。")
+            return l("Fn stays held while you hold the physical key and releases with it. You do not need a long-press gesture to hold Fn for an input method.")
         }
-        return l("此手势的 Fn 是一次短按。需要持续按住时，请关闭此控件的双击和长按，或将 Fn 分配给使用“保持按住”的长按动作。")
+        return l("This gesture sends a brief Fn press. To hold Fn, disable double and long press for this control, or assign Fn to a long-press action set to Hold.")
     }
     func isSupported(_ code: UInt8) -> Bool {
         (try? MacKeyEmitter.validate(entries: [KeyEntry(code: code)])) != nil
     }
     private func updateDraft(_ map: HostKeymap) {
-        // 用户编辑回原值可撤销草稿；后台快照不得代替这一步清空新编辑。
-        draft = submitted == nil && map == device.hostKeymap ? nil : map
+        // Editing back to the original value discards the draft; a background snapshot must not clear new edits in its place.
+        draft = submitted == nil && map == savedKeymap ? nil : map
         if !layerIDs.contains(selectedLayer) { selectedLayer = 0 }
         notice = nil
     }
@@ -506,7 +706,7 @@ final class AppModel: ObservableObject {
     }
     @discardableResult
     func assign(_ entries: [KeyEntry], index: Int? = nil, gesture: AssignmentGesture? = nil) -> Bool {
-        guard !entries.isEmpty else { notice = "组合键不能为空。"; return false }
+        guard !entries.isEmpty else { notice = "A shortcut must contain at least one key."; return false }
         return assignAction(.keyboard(entries), index: index, gesture: gesture)
     }
     @discardableResult
@@ -516,8 +716,8 @@ final class AppModel: ObservableObject {
         do { try action.validate() }
         catch { notice = error.localizedDescription; return false }
         let targetGesture = index >= 4 ? AssignmentGesture.press : (gesture ?? self.gesture)
-        if case .momentaryLayer = action, (index >= 4 || targetGesture == .doublePress) {
-            notice = "切层动作只能分配给按键或旋钮按下的单击或长按。"
+        if case .momentaryLayer = action, index >= 4 {
+            notice = "Layer switches can be assigned to keys and the knob press, not to knob turns."
             return false
         }
         let entries: [KeyEntry]
@@ -530,30 +730,50 @@ final class AppModel: ObservableObject {
                 control.press = entries
                 control.pressAction = override
                 if case .momentaryLayer = action {
-                    control.doublePress = nil; control.doublePressAction = nil
-                    control.inheritedGestures.remove(.doublePress)
+                    control.pressHooks = nil
+                    if control.pressBehavior == .repeatWhileHeld { control.pressBehavior = .hold }
                 }
             case .doublePress:
                 control.doublePress = override == nil ? entries : nil
                 control.doublePressAction = override
+                if case .momentaryLayer = action {
+                    control.doublePressHooks = nil
+                    if control.doublePressBehavior == .repeatWhileHeld { control.doublePressBehavior = .tap }
+                }
             case .longPress:
                 control.longPress = override == nil ? entries : nil
                 control.longPressAction = override
+                if case .momentaryLayer = action {
+                    control.longPressHooks = nil
+                    if control.longPressBehavior == .repeatWhileHeld { control.longPressBehavior = .hold }
+                }
             }
         }
     }
 
     var libraryItems: [NamedHostAction] {
         (keymap?.actionLibrary ?? []).sorted {
-            if $0.isMacro != $1.isMacro { return $0.isMacro }
-            return $0.slot < $1.slot
+            let order = ["macro", "application", "script", "shortcut", "combo", "dictation"]
+            let left = order.firstIndex(of: $0.kind) ?? order.count
+            let right = order.firstIndex(of: $1.kind) ?? order.count
+            return left == right ? $0.slot < $1.slot : left < right
         }
     }
     func libraryItemLabel(_ item: NamedHostAction) -> String {
-        "\(item.isMacro ? "M" : "A")\(item.slot) · \(item.name)"
+        LibraryActionKind.prefix(for: item) + "\(item.slot) · \(item.name)"
     }
     func usageCount(_ id: UUID) -> Int {
-        allControls.reduce(0) { count, control in
+        let reference = HostAction.library(id)
+        let groups = libraryItems.reduce(0) { count, item in
+            guard case .combo(let combo) = item.action else { return count }
+            return count + combo.items.filter { $0 == reference }.count
+        }
+        let hooks = allControls.reduce(0) { count, control in
+            count + zip(ControlGesture.allCases, [control.pressHooks, control.doublePressHooks, control.longPressHooks])
+                .filter { !control.inheritedGestures.contains($0.0) }
+                .flatMap { [$0.1?.pre, $0.1?.post] }.filter { $0 == reference }.count
+        }
+        return groups + hooks + allControls.reduce(0) { count, control in
             count + zip(ControlGesture.allCases, [control.effectivePress, control.effectiveDoublePress, control.effectiveLongPress]).filter { gesture, action in
                 guard !control.inheritedGestures.contains(gesture) else { return false }
                 if case .library(let reference) = action { return reference == id }
@@ -568,19 +788,15 @@ final class AppModel: ObservableObject {
     func saveLibraryAction(id: UUID?, name: String, action: HostAction) -> UUID? {
         guard canEdit, var map = keymap else { return nil }
         let previous = id.flatMap { id in map.actionLibrary.first { $0.id == id } }
-        guard id == nil || previous != nil else { notice = "引用的功能不存在，请重新选择。"; return nil }
-        let isMacro: Bool
-        switch action {
-        case .macro: isMacro = true
-        case .application: isMacro = false
-        case .keyboard, .library, .momentaryLayer: notice = "功能库只能保存 APP 或宏，不能嵌套引用。"; return nil
-        }
+        guard id == nil || previous != nil else { notice = "The referenced action was not found. Select another action."; return nil }
+        let kind = NamedHostAction(name: name, slot: 0, action: action).kind
+        guard kind != "unsupported" else { notice = "The library cannot store single keys, layer switches, or nested references."; return nil }
         let slot: Int
-        if let previous, previous.isMacro == isMacro { slot = previous.slot }
+        if let previous, previous.kind == kind { slot = previous.slot }
         else {
-            let occupied = Set(map.actionLibrary.filter { $0.isMacro == isMacro && $0.id != id }.map(\.slot))
+            let occupied = Set(map.actionLibrary.filter { $0.kind == kind && $0.id != id }.map(\.slot))
             guard let available = (0..<16).first(where: { !occupied.contains($0) }) else {
-                notice = "宏和 APP 功能各支持 16 个编号（0–15）。"; return nil
+                notice = "Each action type supports 16 slots (0–15)."; return nil
             }
             slot = available
         }
@@ -597,7 +813,7 @@ final class AppModel: ObservableObject {
     func removeLibraryAction(_ id: UUID) -> Bool {
         guard canEdit, var map = keymap, map.actionLibrary.contains(where: { $0.id == id }) else { return false }
         guard usageCount(id) == 0 else {
-            notice = "此功能仍有按键绑定，请先解除绑定后再删除。"; return false
+            notice = "This action is still assigned. Remove its assignments before deleting it."; return false
         }
         map.actionLibrary.removeAll { $0.id == id }
         do { try map.validate() }
@@ -629,30 +845,128 @@ final class AppModel: ObservableObject {
         }
     }
     var availableActionBehaviors: [LongPressBehavior] {
-        selected >= 4 || gesture == .doublePress ? [.tap, .burst] : [.hold, .tap, .burst]
+        let follows = selected < 4 && gesture != .doublePress
+        if entries(selected, gesture: selected >= 4 ? .press : gesture) != nil {
+            return follows ? [.hold, .tap, .burst, .repeatWhileHeld] : selected < 4 ? [.tap, .burst, .repeatWhileHeld] : [.tap, .burst]
+        }
+        return canRepeatAction(selected, gesture: gesture) ? [.tap, .repeatWhileHeld] : []
+    }
+    /// Non-key actions only offer "run once" and "repeat while held"; dictation and layer switching have built-in hold behavior.
+    func canRepeatAction(_ index: Int, gesture: AssignmentGesture) -> Bool {
+        switch action(index, gesture: gesture) {
+        case .application, .macro, .script, .shortcut, .combo: return index < 4
+        case .keyboard, .library, .momentaryLayer, .dictation, nil: return false
+        }
     }
     func actionBehaviorLabel(index: Int? = nil, gesture: AssignmentGesture? = nil) -> String {
         switch actionBehavior(index: index, gesture: gesture) {
-        case .hold: return l("保持按住")
-        case .tap: return l("短按一次")
-        case .burst: return lf("连按 %d 次", actionTapCount(index: index, gesture: gesture))
+        case .hold: return l("Hold")
+        case .tap: return l("Tap Once")
+        case .burst: return lf("Tap %d times", actionTapCount(index: index, gesture: gesture))
+        case .repeatWhileHeld: return l("Auto-repeat")
+        }
+    }
+    private var repeatHelp: String {
+        gesture == .longPress ? "Repeats while held and stops on release."
+            : "Repeats until the same gesture is made again."
+    }
+    /// How a gesture with no output modes starts and stops.
+    /// Ways to transcribe a kept recording again.
+    var transcriptionChoices: [(name: String, preset: DictationPreset)] {
+        (draft?.actionLibrary ?? []).compactMap { entry in
+            guard case .dictation(let preset) = entry.action else { return nil }
+            return (entry.name, preset)
+        }
+    }
+    /// Speech models for meetings: the dictation actions' models and the local ones, never with cleanup.
+    var meetingChoices: [(name: String, preset: DictationPreset)] {
+        let keymap = device.hostKeymap
+        var choices: [(name: String, preset: DictationPreset)] = (keymap?.actionLibrary ?? []).compactMap { entry in
+            guard case .dictation(var preset) = entry.action else { return nil }
+            preset.textProvider = nil
+            return (entry.name + " · " + preset.speechModel, preset)
+        }
+        choices += localTranscriptionChoices.filter { local in !choices.contains { $0.preset == local.preset } }
+        if !choices.contains(where: { $0.preset == MeetingCenter.defaultPreset }) {
+            choices.insert((LocalModels.find(MeetingCenter.defaultPreset.speechModel)?.name ?? "Local", MeetingCenter.defaultPreset), at: 0)
+        }
+        return choices
+    }
+    var localTranscriptionChoices: [(name: String, preset: DictationPreset)] {
+        var result = LocalModels.speech.filter { localModels.state($0.id) == .ready }.map { ($0.name, $0.id) }
+        if AppleSpeech.isAvailable { result.insert(("Apple Speech", LocalModels.apple), at: 0) }
+        return result.map { ($0.0, DictationPreset(speechProvider: .local, speechModel: $0.1, textProvider: nil)) }
+    }
+
+    func transcribeAgain(_ id: UUID, preset: DictationPreset) {
+        guard !transcribing.contains(id), let audio = history.audio(id) else { return }
+        transcribing.insert(id)
+        let history = history
+        voice.transcribeAgain(audio, id, fixes.apply(preset), DictationObserver(onResult: { [weak self] result in
+            DispatchQueue.main.async { MainActor.assumeIsolated {
+                history.replace(result)
+                self?.transcribing.remove(result.id)
+            } }
+        }))
+    }
+    /// Transcribes a kept recording again as a new transcript, keeping the old one.
+    func transcribeVersion(_ id: UUID, preset: DictationPreset) {
+        guard !transcribing.contains(id), let audio = history.audio(id) else { return }
+        transcribing.insert(id)
+        let history = history
+        voice.transcribeAgain(audio, UUID(), fixes.apply(preset), DictationObserver(onResult: { [weak self] result in
+            DispatchQueue.main.async { MainActor.assumeIsolated {
+                history.addVersion(result, of: id, audio: audio)
+                self?.transcribing.remove(id)
+            } }
+        }))
+    }
+    /// The dictations that need a local model.
+    func dictations(using local: LocalModel) -> [String] {
+        (draft?.actionLibrary ?? []).compactMap { entry in
+            guard case .dictation(let preset) = entry.action,
+                  (preset.speechProvider == .local && preset.speechModel == local.id)
+                    || (preset.textProvider == .local && preset.textModel == local.id) else { return nil }
+            return entry.name
+        }
+    }
+    var toggleHint: String? {
+        let current = keymap?.resolve(action(selected, gesture: selected >= 4 ? .press : gesture))
+        if activeStage == .main, case .momentaryLayer? = current {
+            switch gesture {
+            case .press: return "Click: the next action uses this layer. Hold: while held"
+            case .doublePress: return "Double-click: the next action uses this layer"
+            case .longPress: return "While held"
+            }
+        }
+        guard activeStage == .main, case .dictation? = current else { return nil }
+        if selected >= 4 { return "Turn to start, turn again to stop" }
+        switch gesture {
+        case .press: return "Click to start, click again to stop"
+        case .doublePress: return "Double-click to start, double-click again to stop"
+        case .longPress: return "Hold to talk, release to stop"
         }
     }
     var actionBehaviorHelp: String {
         switch actionBehavior() {
         case .hold:
-            if gesture == .longPress && selected < 4 { return l("达到长按时间后保持按住，松开时释放。") }
-            return l("只设置单击时跟随物理按住；另有双击或长按时，在单击判定后短按一次。")
-        case .tap: return l("手势判定后短按一次；次数与单击、双击、长按的触发方式独立。")
-        case .burst: return lf("手势判定后连按 %d 次；松开后仍完成本组，次数只影响当前动作。", actionTapCount())
+            if gesture == .longPress && selected < 4 { return l("Hold the action after the long-press threshold, then release it when the control is released.") }
+            return l("With only a primary action, hold until physical release. With double or long press configured, tap once after recognizing a single press.")
+        case .tap: return l("Tap once after recognizing the gesture. Output count is independent of single, double, or long press.")
+        case .burst: return lf("Tap %d times after recognizing the gesture. The group finishes after release; the count applies only to this action.", actionTapCount())
+        case .repeatWhileHeld: return repeatHelp
         }
     }
     @discardableResult
     func setActionBehavior(_ behavior: LongPressBehavior, index: Int? = nil, gesture: AssignmentGesture? = nil) -> Bool {
         let index = index ?? selected
         let gesture = index >= 4 ? AssignmentGesture.press : (gesture ?? self.gesture)
-        guard entries(index, gesture: gesture) != nil,
-              behavior != .hold || (index < 4 && gesture != .doublePress) else { return false }
+        let follows = index < 4 && gesture != .doublePress
+        if entries(index, gesture: gesture) != nil {
+            guard follows || (behavior != .hold && (behavior != .repeatWhileHeld || index < 4)) else { return false }
+        } else {
+            guard canRepeatAction(index, gesture: gesture), behavior == .tap || behavior == .repeatWhileHeld else { return false }
+        }
         return editControl(index, gesture: gesture) { control in
             switch gesture {
             case .press: control.pressBehavior = behavior
@@ -682,16 +996,18 @@ final class AppModel: ObservableObject {
     }
     func longPressBehaviorLabel(index: Int? = nil) -> String {
         switch longPressBehavior(index: index) {
-        case .hold: return l("保持按住")
-        case .tap: return l("短按一次")
-        case .burst: return lf("连按 %d 次", longPressTapCount(index: index))
+        case .hold: return l("Hold")
+        case .tap: return l("Tap Once")
+        case .burst: return lf("Tap %d times", longPressTapCount(index: index))
+        case .repeatWhileHeld: return l("Auto-repeat")
         }
     }
     var longPressBehaviorHelp: String {
         switch longPressBehavior() {
-        case .hold: return l("达到长按时间后保持按住，松开时释放。")
-        case .tap: return l("达到长按时间后短按一次，继续按住不会重复。")
-        case .burst: return lf("达到长按时间后连按 %d 次；松开后仍完成本组，继续按住不会重复。", longPressTapCount())
+        case .hold: return l("Hold the action after the long-press threshold, then release it when the control is released.")
+        case .tap: return l("Tap once at the long-press threshold. Continuing to hold does not repeat it.")
+        case .burst: return lf("Tap %d times after the long-press threshold. Releasing the control still completes the sequence; continuing to hold does not repeat it.", longPressTapCount())
+        case .repeatWhileHeld: return repeatHelp
         }
     }
     @discardableResult
@@ -716,6 +1032,103 @@ final class AppModel: ObservableObject {
             }
         }
     }
+    // MARK: App profiles
+
+    /// Profiles change only without unsaved edits, so an edit never moves to another profile.
+    var canChangeProfiles: Bool { !hasDraft && !applying && canEdit }
+
+    func editProfile(_ id: UUID?) {
+        guard canChangeProfiles || id == editingProfile else { return }
+        editingProfile = id
+        selectedLayer = 0
+    }
+
+    /// A new profile starts as a copy of the one being edited and is opened in the editor.
+    func duplicateProfile() {
+        guard canChangeProfiles, let keymap = savedKeymap ?? (editingDefault ? .defaultKeymap : nil) else { return }
+        let source = editingProfile.flatMap { id in device.appProfiles.first { $0.id == id }?.name } ?? "Default"
+        let copy = AppProfile(name: source + " copy", keymap: keymap)
+        saveProfiles(device.appProfiles + [copy])
+        editingProfile = copy.id
+        selectedLayer = 0
+    }
+
+    func renameProfile(_ id: UUID, to name: String) {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return }
+        saveProfiles(device.appProfiles.map { var p = $0; if p.id == id { p.name = name }; return p })
+    }
+
+    func deleteProfile(_ id: UUID) {
+        guard canChangeProfiles || editingProfile != id else { return }
+        if editingProfile == id { editingProfile = nil; draft = nil }
+        saveProfiles(device.appProfiles.filter { $0.id != id })
+    }
+
+    /// An app moves to this profile from any other profile.
+    func addApp(_ app: ProfileApp, to id: UUID) {
+        saveProfiles(device.appProfiles.map { profile in
+            var profile = profile
+            profile.apps.removeAll { $0.bundleIdentifier == app.bundleIdentifier }
+            if profile.id == id { profile.apps.append(app) }
+            return profile
+        })
+    }
+
+    func removeApp(_ bundleIdentifier: String, from id: UUID) {
+        saveProfiles(device.appProfiles.map { var p = $0; if p.id == id { p.apps.removeAll { $0.bundleIdentifier == bundleIdentifier } }; return p })
+    }
+
+    func profileName(_ id: UUID?) -> String {
+        id.flatMap { id in device.appProfiles.first { $0.id == id }?.name } ?? "Default"
+    }
+
+    private func saveProfiles(_ profiles: [AppProfile]) {
+        do { try AppProfiles.validate(profiles) } catch { notice = error.localizedDescription; return }
+        let id = UUID()
+        profilesRequestID = id
+        service.applyAppProfiles(profiles, requestID: id)
+    }
+
+    /// Pausing stops whatever the controls started and ignores them until resumed.
+    func setPaused(_ paused: Bool) { service.setPaused(paused) }
+
+    /// The app in front picks the profile on the device.
+    func frontmostApplicationChanged(_ bundleIdentifier: String?) { service.setFrontmostApplication(bundleIdentifier) }
+
+    func setOnAir(_ on: Bool) {
+        guard !demo, on != onAir else { return }
+        onAir = on
+        defaults.set(on, forKey: "localModelsOnAir")
+        onAirPresets = nil
+        if on { holdLocalModels() } else {
+            onAirTask?.cancel()
+            LocalModelsOnAir.release()
+            onAirState = .off
+        }
+    }
+
+    /// Loads again only when the saved actions name other models.
+    private func holdLocalModels() {
+        guard let keymap = device.hostKeymap else { return }
+        let presets = (keymap.dictationPresets + device.appProfiles.flatMap(\.keymap.dictationPresets)).filter { $0.speechProvider == .local || $0.textProvider == .local }
+        guard presets != onAirPresets else { return }
+        onAirPresets = presets
+        onAirTask?.cancel()
+        guard !presets.isEmpty else { LocalModelsOnAir.release(); onAirState = .nothingLocal; return }
+        onAirState = .loading
+        onAirTask = Task { [weak self] in
+            do {
+                let names = try await LocalModelsOnAir.hold(presets)
+                guard !Task.isCancelled else { return }
+                self?.onAirState = names.isEmpty ? .nothingLocal : .ready(names)
+            } catch {
+                guard !Task.isCancelled else { return }
+                self?.onAirState = .failed(error.localizedDescription)
+            }
+        }
+    }
+
     func discard() { draft = nil; selectedLayer = 0; notice = nil }
     func apply() {
         guard canEdit, hasDraft, !device.busy, !applying, let configuration = keymap else { return }
@@ -723,11 +1136,26 @@ final class AppModel: ObservableObject {
         submitted = configuration
         let requestID = UUID()
         submittedID = requestID
-        service.applyHostKeymap(configuration, requestID: requestID)
+        submittedProfile = editingProfile
+        if let profile = editingProfile {
+            service.applyAppProfiles(device.appProfiles.map { $0.id == profile ? AppProfile(id: $0.id, name: $0.name, apps: $0.apps, keymap: configuration) : $0 },
+                                     requestID: requestID)
+        } else { service.applyHostKeymap(configuration, requestID: requestID) }
     }
     func receive(_ snapshot: DeviceSnapshot) {
         let wasOnline = online
         device = snapshot
+        layers.update(LayerStatus.make(snapshot.fn.activeLayers, keymap: snapshot.activeKeymap) { actionLabel($0) })
+        if let id = profilesRequestID, let result = snapshot.hostSaveResult, result.requestID == id {
+            profilesRequestID = nil
+            if let error = result.error { notice = error }
+        }
+        // A new profile exists once its save is done; a failed save or a removed profile goes back to the default.
+        if let profile = editingProfile, profilesRequestID == nil, submitted == nil, !snapshot.appProfiles.contains(where: { $0.id == profile }) {
+            editingProfile = nil
+            draft = nil
+        }
+        if onAir { holdLocalModels() }
         if page == 2 && !wasOnline && online && lightingDraft == nil { lightingReadPending = true }
         if lightingReading {
             if snapshot.busy { lightingReadBecameBusy = true }
@@ -760,49 +1188,49 @@ final class AppModel: ObservableObject {
            result.requestID == submittedID {
             submitted = nil
             submittedID = nil
-            if result.error == nil && snapshot.hostKeymap == saving {
-                // 保存期间还可继续编辑；仅清除已经提交成功的那一份草稿。
+            if result.error == nil && Self.saved(submittedProfile, in: snapshot) == saving {
+                // Editing can continue while saving; only clear the draft that was committed successfully.
                 if draft == saving { draft = nil }
-                notice = draft == nil ? "键位已保存到本机。" : "已保存提交的配置，后续编辑仍保留在草稿中。"
-            } else { setNotice("保存未完成，草稿已保留。%@", result.error ?? "请重试。") }
+                notice = draft == nil ? "Keys saved to this Mac." : "The submitted configuration was saved. Later edits remain in your draft."
+            } else { setNotice("Saving did not complete. Your draft was preserved. %@", result.error ?? "Please try again.") }
         }
         if !layerIDs.contains(selectedLayer) { selectedLayer = 0 }
         didChange?()
     }
     func saveProfile(name: String) {
-        guard canEdit, let keymap else { notice = "本机配置尚未就绪。"; return }
+        guard canEdit, let keymap else { notice = "The local configuration is not ready."; return }
         let profile = HostProfile(name: name.trimmingCharacters(in: .whitespacesAndNewlines), keymap: keymap)
-        do { try profile.validate(); profiles.append(profile); persistProfiles(); notice = demo ? "演示配置已保存，退出后清除。" : "配置已保存在这台 Mac。" }
+        do { try profile.validate(); profiles.append(profile); persistProfiles(); notice = demo ? "Demo profile saved. It will be cleared when you quit." : "Profile saved on this Mac." }
         catch { notice = error.localizedDescription }
     }
     func loadProfile(_ profile: HostProfile) {
         do {
             try profile.validate()
             updateDraft(profile.keymap)
-            notice = "配置已载入草稿，保存到本机后生效；不会修改设备键位。"
+            notice = "Profile loaded into the draft. Save it to this Mac to activate it. Device keys will not be changed."
         } catch { notice = error.localizedDescription }
     }
     func loadDefaults() {
-        loadProfile(HostProfile(name: "默认键位", keymap: .defaultKeymap))
+        loadProfile(HostProfile(name: "Default Keys", keymap: .defaultKeymap))
     }
     func importDeviceBindings() {
         guard online, !device.busy, device.keys.count == 6 else {
-            notice = "请连接设备并读取完整键位后再导入。"; return
+            notice = "Connect the device and read all its keys before importing."; return
         }
-        // 设备键位只是可选来源，导入失败不得覆盖当前本机配置或草稿。
+        // The device keymap is only an optional source; a failed import must not overwrite the current local config or draft.
         for binding in device.keys {
             do { try MacKeyEmitter.validate(entries: binding.entries) }
             catch {
                 let name = KeyCatalog.controlNames.indices.contains(binding.index)
-                    ? KeyCatalog.controlNames[binding.index] : "未知控件"
-                setNotice("无法导入%@的设备动作：%@ 当前本机配置和草稿保持不变。", name, error.localizedDescription)
+                    ? KeyCatalog.controlNames[binding.index] : "Unknown Control"
+                setNotice("Could not import the device action for %@: %@ The local configuration and draft remain unchanged.", name, error.localizedDescription)
                 return
             }
         }
         do {
             let map = try HostKeymap.fromDeviceBindings(device.keys)
-            loadProfile(HostProfile(name: "设备键位", keymap: map))
-        } catch { setNotice("设备键位导入失败：%@", error.localizedDescription) }
+            loadProfile(HostProfile(name: "Device Keys", keymap: map))
+        } catch { setNotice("Could not import device keys: %@", error.localizedDescription) }
     }
     func profileSummary(_ profile: HostProfile) -> String {
         profile.keymap.controls.sorted { $0.index < $1.index }.map { control in
@@ -819,7 +1247,7 @@ final class AppModel: ObservableObject {
     }
     func removeProfile(_ id: UUID) { profiles.removeAll { $0.id == id }; persistProfiles() }
     private func preserveProfileSource(_ data: Data) {
-        // 单独保留完整原始字节；后续保存、删除配置也不会覆盖失败项的恢复副本。
+        // Keep the full original bytes separately so later saves or config deletions don't overwrite the recovery copy of failed entries.
         let key = "nativeHostProfilesRecoveryBackups"
         var backups = defaults.array(forKey: key) as? [Data] ?? []
         if !backups.contains(data) { backups.append(data); defaults.set(backups, forKey: key) }
@@ -828,7 +1256,7 @@ final class AppModel: ObservableObject {
         if !demo, let data = try? JSONEncoder().encode(profiles) { defaults.set(data, forKey: "nativeHostProfiles") }
     }
     func exportProfile() {
-        guard canEdit, let keymap else { notice = "请先初始化本机配置。"; return }
+        guard canEdit, let keymap else { notice = "Initialize the local configuration first."; return }
         let profile = HostProfile(name: "Vibe Key", keymap: keymap)
         do { try profile.validate() } catch { notice = error.localizedDescription; return }
         let timestamp = DateFormatter()
@@ -839,7 +1267,7 @@ final class AppModel: ObservableObject {
         let panel = NSSavePanel()
         panel.nameFieldStringValue = "vibe-key-\(timestamp.string(from: Date())).json"
         panel.allowedContentTypes = [.json]
-        panel.title = l("导出配置"); panel.prompt = l("导出"); panel.nameFieldLabel = l("文件名：")
+        panel.title = l("Export Profile"); panel.prompt = l("Export"); panel.nameFieldLabel = l("File name:")
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
             let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -848,20 +1276,58 @@ final class AppModel: ObservableObject {
     }
     func importProfile() {
         let panel = NSOpenPanel(); panel.allowedContentTypes = [.json]; panel.allowsMultipleSelection = false
-        panel.title = l("导入配置"); panel.prompt = l("导入")
+        panel.title = l("Import Profile"); panel.prompt = l("Import")
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
-            guard (try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0) <= 32768 else {
-                notice = "配置文件不能超过 32 KB。"; return
+            guard (try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0) <= HostKeymap.maximumJSONBytes else {
+                notice = "Profile files must not exceed 256 KiB."; return
             }
             let information = try url.resourceValues(forKeys: [.isRegularFileKey])
-            guard information.isRegularFile == true else { notice = "请选择普通 JSON 配置文件。"; return }
+            guard information.isRegularFile == true else { notice = "Select a regular JSON profile file."; return }
             let file = try FileHandle(forReadingFrom: url)
             defer { try? file.close() }
             let data = try file.read(upToCount: HostKeymap.maximumJSONBytes + 1) ?? Data()
-            guard data.count <= HostKeymap.maximumJSONBytes else { notice = "配置文件不能超过 32 KB。"; return }
-            let profile = try HostProfile.decode(data: data)
-            try profile.validate(); loadProfile(profile)
-        } catch { setNotice("导入失败：%@", error.localizedDescription) }
+            guard data.count <= HostKeymap.maximumJSONBytes else { notice = "Profile files must not exceed 256 KiB."; return }
+            var profile = try HostProfile.decode(data: data)
+            try profile.validate()
+            // Don't trust approval flags from the file; show each item and let the user decide.
+            let executable = profile.keymap.executableActions
+            profile.keymap = profile.keymap.settingApproval(false)
+            if !executable.isEmpty {
+                switch confirmExecutables(executable) {
+                case .alertFirstButtonReturn: break
+                case .alertSecondButtonReturn: profile.keymap = profile.keymap.settingApproval(true)
+                default: return
+                }
+            }
+            loadProfile(profile)
+        } catch { setNotice("Import failed: %@", error.localizedDescription) }
+    }
+    static func executableSummary(_ action: HostAction) -> [String] {
+        switch action {
+        case .script(let script): return [(script.language == .shell ? "Shell:\n" : "AppleScript:\n") + script.source]
+        case .shortcut(let target): return ["Shortcut: " + target.name]
+        case .combo(let combo): return combo.items.flatMap(executableSummary)
+        default: return []
+        }
+    }
+    /// The default button is "import but disable"; approval must be chosen explicitly.
+    private func confirmExecutables(_ actions: [HostAction]) -> NSApplication.ModalResponse {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = l("This profile contains scripts or shortcuts")
+        alert.informativeText = l("They run on this Mac as you. Check the contents first. Disabled items can be approved later by editing and saving them.")
+        let text = NSTextView(frame: NSRect(x: 0, y: 0, width: 420, height: 180))
+        text.isEditable = false
+        text.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
+        text.string = actions.flatMap(Self.executableSummary).joined(separator: "\n\n")
+        let scroll = NSScrollView(frame: text.frame)
+        scroll.documentView = text
+        scroll.hasVerticalScroller = true
+        alert.accessoryView = scroll
+        alert.addButton(withTitle: l("Import disabled"))
+        alert.addButton(withTitle: l("Approve and import"))
+        alert.addButton(withTitle: l("Cancel"))
+        return alert.runModal()
     }
 }

@@ -60,7 +60,7 @@ final class PhysicalFnMonitorTests: XCTestCase {
             let down = family.union(CGEventFlags(rawValue: side))
             state.receive(type: .flagsChanged, sourcePID: 0, keyCode: key, flags: down)
             XCTAssertEqual(state.flags, down)
-            // 即便全局家族位仍被合成事件保持，当前真实侧键的位清除即表示该侧已松开。
+            // Even if the global family bit is still held by a synthetic event, clearing the real side key's bit means that side was released.
             state.receive(type: .flagsChanged, sourcePID: 0, keyCode: key, flags: family)
             XCTAssertEqual(state.flags, [])
         }

@@ -36,7 +36,7 @@ final class LightingSettingsTests: XCTestCase {
     }
 
     func testApplyMatchesRequestAndPreservesDraftOnFailure() async throws {
-        let model = AppModel(demo: true, language: .english)
+        let model = AppModel(demo: true)
         var state = snapshot()
         model.receive(state)
         model.editLighting { $0.brightness = 1 }
@@ -45,7 +45,7 @@ final class LightingSettingsTests: XCTestCase {
         state.lightingResult = HostSaveResult(requestID: UUID())
         model.receive(state)
         XCTAssertEqual(model.lightingSubmittedID, request)
-        state.lightingResult = HostSaveResult(requestID: request, error: "设备灯效已变化，请重新读取后再应用。")
+        state.lightingResult = HostSaveResult(requestID: request, error: "Device lighting has changed. Reload it before applying your edits.")
         model.receive(state)
         XCTAssertNil(model.lightingSubmittedID)
         XCTAssertEqual(model.lightingDraft?.brightness, 1)
@@ -73,7 +73,7 @@ final class LightingSettingsTests: XCTestCase {
         state.busy = true
         model.receive(state)
         state.busy = false
-        state.lightingError = "无法读取设备。"
+        state.lightingError = "Could not read the device."
         model.receive(state)
         XCTAssertFalse(model.lightingReading)
         model.receive(state)
@@ -103,15 +103,15 @@ final class LightingSettingsTests: XCTestCase {
     }
 
     func testPartialFailureUsesReadbackAsNextEditBaselineWithoutToast() async throws {
-        let model = AppModel(demo: true, language: .english)
+        let model = AppModel(demo: true)
         var state = snapshot()
         model.receive(state)
         model.editLighting { $0.mode = 1; $0.brightness = 9 }
         model.applyLighting()
         let request = try XCTUnwrap(model.lightingSubmittedID)
         state.lighting?.mode = 1
-        state.lightingFailureFields = ["全亮亮度"]
-        state.lightingResult = HostSaveResult(requestID: request, error: "部分灯效未生效。")
+        state.lightingFailureFields = ["All On Brightness"]
+        state.lightingResult = HostSaveResult(requestID: request, error: "Some lighting settings were not applied.")
         model.receive(state)
         XCTAssertNil(model.notice)
         XCTAssertEqual(model.lightingFailureText, "Not applied: All On Brightness")
@@ -129,7 +129,7 @@ final class LightingSettingsTests: XCTestCase {
         model.applyLighting()
         let request = try XCTUnwrap(model.lightingSubmittedID)
         state.lighting = nil
-        state.lightingError = "无法读取设备。"
+        state.lightingError = "Could not read the device."
         state.lightingResult = HostSaveResult(requestID: request, error: state.lightingError)
         model.receive(state)
         XCTAssertNotNil(model.lightingErrorText)

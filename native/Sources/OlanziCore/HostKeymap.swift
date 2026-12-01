@@ -16,24 +16,25 @@ public enum HostKeymapError: LocalizedError, Equatable {
 
     public var errorDescription: String? {
         switch self {
-        case .unsupportedVersion: return "配置版本不受支持。"
-        case .invalidControls: return "配置必须包含且仅包含六个控件，每个控件只能出现一次。"
-        case .invalidLayer: return "Layer 编号必须为 1–3 且不能重复，每层控件索引必须唯一且在 0–5 之间。"
-        case .invalidLayerAction: return "切层动作仅支持按键或旋钮按下的单击和长按，目标层必须为 1–3；单击切层时不能同时设置双击。"
-        case .invalidTiming: return "双击间隔应为 0.15–0.5 秒，长按阈值应为 0.3–2 秒，且长按阈值必须大于双击间隔。"
-        case .invalidInheritedGestures: return "基础层不能继承其他层的动作。"
-        case .invalidPressTapCount: return "单击和双击的连按次数应为 2–20 次。"
-        case .invalidDoublePressBehavior: return "双击动作不能保持按住，请选择按一次或连按。"
-        case .invalidLongPressTapCount: return "长按连按次数应为 2–20 次。"
-        case .unsupportedGesture: return "旋钮转动不支持双击或长按动作。"
-        case .invalidName: return "配置名称不能为空，且不能超过 80 个字符。"
-        case .tooLarge: return "配置文件不能超过 32 KiB。"
+        case .unsupportedVersion: return "This profile version is not supported."
+        case .invalidControls: return "A profile must contain exactly six controls, each appearing once."
+        case .invalidLayer: return "Layer IDs must be unique and within 1–3. Each layer must have unique control indices within 0–5."
+        case .invalidLayerAction: return "Layer switches need a key or the knob press, with a target layer from 1 to 3."
+        case .invalidTiming: return "The double-press interval must be 0.15–0.5 seconds. The long-press threshold must be 0.3–2 seconds and greater than the double-press interval."
+        case .invalidInheritedGestures: return "The base layer cannot inherit actions from another layer."
+        case .invalidPressTapCount: return "Single- and double-press repeat counts must be 2–20."
+        case .invalidDoublePressBehavior: return "A double-press action cannot hold a key; choose a single tap or repeat."
+        case .invalidLongPressTapCount: return "Long-press tap count must be between 2 and 20."
+        case .unsupportedGesture: return "Knob rotation does not support double-press or long-press actions."
+        case .invalidName: return "A profile name is required and must not exceed 80 characters."
+        case .tooLarge: return "Profile files must not exceed 256 KiB."
         }
     }
 }
 
 public enum LongPressBehavior: String, Codable, CaseIterable, Identifiable, Sendable {
     case hold, tap, burst
+    case repeatWhileHeld = "repeat"
     public var id: Self { self }
 }
 
@@ -59,13 +60,17 @@ public struct ControlActionMap: Codable, Equatable, Sendable {
     public var longPressBehavior: LongPressBehavior
     public var longPressTapCount: Int
     public var inheritedGestures: Set<ControlGesture>
+    public var pressHooks: GestureHooks?
+    public var doublePressHooks: GestureHooks?
+    public var longPressHooks: GestureHooks?
 
     public init(index: Int, press: [KeyEntry], doublePress: [KeyEntry]? = nil,
                 longPress: [KeyEntry]? = nil, longPressBehavior: LongPressBehavior = .hold, longPressTapCount: Int = 2,
                 pressAction: HostAction? = nil, doublePressAction: HostAction? = nil, longPressAction: HostAction? = nil,
                 pressBehavior: LongPressBehavior = .hold, pressTapCount: Int = 2,
                 doublePressBehavior: LongPressBehavior = .tap, doublePressTapCount: Int = 2,
-                inheritedGestures: Set<ControlGesture> = []) {
+                inheritedGestures: Set<ControlGesture> = [],
+                pressHooks: GestureHooks? = nil, doublePressHooks: GestureHooks? = nil, longPressHooks: GestureHooks? = nil) {
         self.index = index
         self.press = press
         self.doublePress = doublePress
@@ -80,12 +85,16 @@ public struct ControlActionMap: Codable, Equatable, Sendable {
         self.longPressBehavior = longPressBehavior
         self.longPressTapCount = longPressTapCount
         self.inheritedGestures = inheritedGestures
+        self.pressHooks = pressHooks
+        self.doublePressHooks = doublePressHooks
+        self.longPressHooks = longPressHooks
     }
 
     private enum CodingKeys: String, CodingKey {
         case index, press, doublePress, longPress, longPressBehavior, longPressTapCount
         case pressAction, doublePressAction, longPressAction
         case pressBehavior, pressTapCount, doublePressBehavior, doublePressTapCount, inheritedGestures
+        case pressHooks, doublePressHooks, longPressHooks
     }
 
     public init(from decoder: Decoder) throws {
@@ -102,13 +111,16 @@ public struct ControlActionMap: Codable, Equatable, Sendable {
         doublePressBehavior = try values.decodeIfPresent(LongPressBehavior.self, forKey: .doublePressBehavior) ?? .tap
         doublePressTapCount = try values.decodeIfPresent(Int.self, forKey: .doublePressTapCount) ?? 2
         inheritedGestures = try values.decodeIfPresent(Set<ControlGesture>.self, forKey: .inheritedGestures) ?? []
-        // 旧配置没有该字段，其长按动作一直保持到物理松开。
+        pressHooks = try values.decodeIfPresent(GestureHooks.self, forKey: .pressHooks)
+        doublePressHooks = try values.decodeIfPresent(GestureHooks.self, forKey: .doublePressHooks)
+        longPressHooks = try values.decodeIfPresent(GestureHooks.self, forKey: .longPressHooks)
+        // Old configurations lack this field; their hold action always lasted until the physical release.
         longPressBehavior = try values.decodeIfPresent(LongPressBehavior.self, forKey: .longPressBehavior) ?? .hold
         longPressTapCount = try values.decodeIfPresent(Int.self, forKey: .longPressTapCount) ?? 2
     }
 }
 
-/// 稀疏层：未配置的控件继续查找较低的活动层，最后回到基础层。
+/// Sparse layer: unconfigured controls fall through to lower active layers, then the base layer.
 public struct HostLayer: Codable, Equatable, Identifiable, Sendable {
     public var id: Int
     public var controls: [ControlActionMap]
@@ -120,8 +132,8 @@ public struct HostLayer: Codable, Equatable, Identifiable, Sendable {
 }
 
 public struct HostKeymap: Codable, Equatable, Sendable {
-    public static let maximumJSONBytes = 32 * 1024
-    /// 首次编辑使用独立本机草稿，不依赖设备回读；由用户显式保存后才激活。
+    public static let maximumJSONBytes = 256 * 1024
+    /// The first edit uses a separate local draft that does not depend on device readback; it activates only after the user saves.
     public static let defaultKeymap = HostKeymap(controls: DeviceProtocol.defaultCodes.enumerated().map {
         ControlActionMap(index: $0.offset, press: [KeyEntry(code: $0.element)])
     })
@@ -139,6 +151,12 @@ public struct HostKeymap: Codable, Equatable, Sendable {
     }
     private var allControls: [ControlActionMap] { controls + layers.flatMap(\.controls) }
     private var requiredVersion: Int {
+        if allControls.contains(where: { control in
+            [control.pressBehavior, control.doublePressBehavior, control.longPressBehavior].contains(.repeatWhileHeld)
+                || control.switchesLayerOnce
+                || [control.pressHooks, control.doublePressHooks, control.longPressHooks].contains { $0 != nil }
+                || [control.pressAction, control.doublePressAction, control.longPressAction].contains { $0?.needsSession == true }
+        }) || actionLibrary.contains(where: { $0.action.needsSession }) { return 6 }
         if allControls.contains(where: { $0.pressBehavior != .hold || $0.pressTapCount != 2
             || $0.doublePressBehavior != .tap || $0.doublePressTapCount != 2 || !$0.inheritedGestures.isEmpty }) { return 5 }
         if !layers.isEmpty || allControls.contains(where: { control in
@@ -156,7 +174,7 @@ public struct HostKeymap: Codable, Equatable, Sendable {
         return hasExtendedActions ? 2 : 1
     }
     private mutating func normalizeVersion() {
-        if (1...5).contains(version) { version = requiredVersion }
+        if (1...6).contains(version) { version = requiredVersion }
     }
     private var hasExtendedActions: Bool {
         controls.contains { $0.pressAction != nil || $0.doublePressAction != nil || $0.longPressAction != nil }
@@ -183,7 +201,7 @@ public struct HostKeymap: Codable, Equatable, Sendable {
     }
 
     public func validate() throws {
-        guard (1...5).contains(version), version >= requiredVersion else {
+        guard (1...6).contains(version), version >= requiredVersion else {
             throw HostKeymapError.unsupportedVersion
         }
         guard controls.count == 6, Set(controls.map(\.index)) == Set(0..<6) else {
@@ -204,17 +222,21 @@ public struct HostKeymap: Codable, Equatable, Sendable {
         var slots = Set<String>()
         for item in actionLibrary {
             try item.validate()
-            guard slots.insert("\(item.isMacro)-\(item.slot)").inserted else {
+            guard slots.insert("\(item.kind)-\(item.slot)").inserted else {
                 throw HostActionError.duplicateLibraryEntry
             }
         }
+        // Unassigned groups must resolve fully too, rather than failing only when triggered.
+        for item in actionLibrary where resolve(item.action) == nil { throw HostActionError.missingLibraryAction }
         for control in allControls {
             if case .momentaryLayer(let target) = control.effectivePress {
                 guard control.index < 4, (1...3).contains(target) else {
                     throw HostKeymapError.invalidLayerAction
                 }
             }
-            if case .momentaryLayer = control.effectiveDoublePress { throw HostKeymapError.invalidLayerAction }
+            if case .momentaryLayer(let target) = control.effectiveDoublePress {
+                guard control.index < 4, (1...3).contains(target) else { throw HostKeymapError.invalidLayerAction }
+            }
             if case .momentaryLayer(let target) = control.effectiveLongPress {
                 guard control.index < 4, (1...3).contains(target) else {
                     throw HostKeymapError.invalidLayerAction
@@ -223,7 +245,8 @@ public struct HostKeymap: Codable, Equatable, Sendable {
             guard (2...20).contains(control.pressTapCount), (2...20).contains(control.doublePressTapCount) else {
                 throw HostKeymapError.invalidPressTapCount
             }
-            guard control.doublePressBehavior != .hold else { throw HostKeymapError.invalidDoublePressBehavior }
+            guard control.doublePressBehavior != .hold,
+                  control.index < 4 || control.pressBehavior != .repeatWhileHeld else { throw HostKeymapError.invalidDoublePressBehavior }
             guard (2...20).contains(control.longPressTapCount) else { throw HostKeymapError.invalidLongPressTapCount }
             guard control.index < 4 || (control.effectiveDoublePress == nil && control.effectiveLongPress == nil && control.longPressBehavior == .hold) else {
                 throw HostKeymapError.unsupportedGesture
@@ -232,40 +255,110 @@ public struct HostKeymap: Codable, Equatable, Sendable {
                 guard let resolved = resolve(action) else { throw HostActionError.missingLibraryAction }
                 try resolved.validate()
             }
+            for (hooks, main) in [(control.pressHooks, control.effectivePress as HostAction?),
+                                  (control.doublePressHooks, control.effectiveDoublePress),
+                                  (control.longPressHooks, control.effectiveLongPress)] {
+                guard let hooks, !hooks.isEmpty else { continue }
+                if case .momentaryLayer? = main { throw HostActionError.invalidHook }
+                for (hook, count) in [(hooks.pre, hooks.preTapCount), (hooks.post, hooks.postTapCount)] {
+                    guard let hook else { continue }
+                    if let count {
+                        guard case .keyboard = hook, (2...20).contains(count) else { throw HostActionError.invalidHook }
+                    }
+                    guard let resolved = resolve(hook) else { throw HostActionError.missingLibraryAction }
+                    switch resolved {
+                    case .momentaryLayer, .dictation: throw HostActionError.invalidHook
+                    default: try resolved.validate()
+                    }
+                }
+            }
             try MacKeyEmitter.validate(entries: control.press)
             if let action = control.doublePress { try MacKeyEmitter.validate(entries: action) }
             if let action = control.longPress { try MacKeyEmitter.validate(entries: action) }
         }
-        // 分别继承后可能拼出 MO + 双击；覆盖所有三个附加层的活动组合。
-        for mask in 0..<8 {
-            let active = (1...3).filter { mask & (1 << ($0 - 1)) != 0 }
-            for index in 0..<4 {
-                guard let control = resolvedControl(index: index, activeLayers: active) else { continue }
-                if case .momentaryLayer = control.effectivePress, control.effectiveDoublePress != nil {
-                    throw HostKeymapError.invalidLayerAction
-                }
-            }
-        }
     }
 
-    /// 只解析一层引用；无效目标或嵌套引用返回 nil，由 validate 给出明确错误。
+    /// Resolves library references and group members; groups are one level deep, so this never recurses.
     public func resolve(_ action: HostAction?) -> HostAction? {
         guard let action else { return nil }
-        guard case .library(let id) = action else { return action }
-        guard let item = actionLibrary.first(where: { $0.id == id }) else { return nil }
-        switch item.action {
-        case .application, .macro: return item.action
-        case .keyboard, .library, .momentaryLayer: return nil
+        switch action {
+        case .library(let id):
+            guard let item = actionLibrary.first(where: { $0.id == id }) else { return nil }
+            switch item.action {
+            case .application, .macro, .script, .shortcut, .dictation: return item.action
+            case .combo(let combo): return resolve(combo: combo)
+            case .keyboard, .library, .momentaryLayer: return nil
+            }
+        case .combo(let combo): return resolve(combo: combo)
+        default: return action
         }
     }
 
-    /// 编辑时精确查找该层；缺失返回 nil，避免把继承动作误写成覆盖。
+    private func resolve(combo: ActionCombo) -> HostAction? {
+        var items: [HostAction] = []
+        for item in combo.items {
+            guard case .library(let id) = item else { items.append(item); continue }
+            guard let member = actionLibrary.first(where: { $0.id == id })?.action else { return nil }
+            switch member {
+            case .application, .macro, .script, .shortcut: items.append(member)
+            case .keyboard, .library, .momentaryLayer, .combo, .dictation: return nil
+            }
+        }
+        return .combo(ActionCombo(mode: combo.mode, items: items))
+    }
+
+    private var allActions: [HostAction] {
+        actionLibrary.map(\.action) + allControls.flatMap { control in
+            [control.pressAction, control.doublePressAction, control.longPressAction,
+             control.pressHooks?.pre, control.pressHooks?.post, control.doublePressHooks?.pre,
+             control.doublePressHooks?.post, control.longPressHooks?.pre, control.longPressHooks?.post].compactMap { $0 }
+        }
+    }
+    /// Dictation settings of the assigned actions first, then of the unassigned library entries.
+    public var dictationPresets: [DictationPreset] {
+        let assigned = allControls.flatMap { [$0.pressAction, $0.doublePressAction, $0.longPressAction] }.compactMap { resolve($0) }
+        return (assigned + actionLibrary.map(\.action)).compactMap { action in
+            if case .dictation(let preset) = action { return preset }
+            return nil
+        }
+    }
+    /// Scripts and shortcuts for the user to review one by one before import.
+    public var executableActions: [HostAction] { allActions.filter(\.isExecutable) }
+
+    /// Rewrites approval state in one place; imported files start unapproved whatever they claim.
+    public func settingApproval(_ approved: Bool) -> HostKeymap {
+        func hooks(_ value: GestureHooks?) -> GestureHooks? {
+            value.map { GestureHooks(pre: $0.pre?.settingApproval(approved), post: $0.post?.settingApproval(approved),
+                                     preTapCount: $0.preTapCount, postTapCount: $0.postTapCount) }
+        }
+        func control(_ value: ControlActionMap) -> ControlActionMap {
+            var result = value
+            result.pressAction = value.pressAction?.settingApproval(approved)
+            result.doublePressAction = value.doublePressAction?.settingApproval(approved)
+            result.longPressAction = value.longPressAction?.settingApproval(approved)
+            result.pressHooks = hooks(value.pressHooks)
+            result.doublePressHooks = hooks(value.doublePressHooks)
+            result.longPressHooks = hooks(value.longPressHooks)
+            return result
+        }
+        var map = self
+        map.controls = controls.map(control)
+        map.layers = layers.map { HostLayer(id: $0.id, controls: $0.controls.map(control)) }
+        map.actionLibrary = actionLibrary.map { item in
+            var copy = item
+            copy.action = item.action.settingApproval(approved)
+            return copy
+        }
+        return map
+    }
+
+    /// Looks up exactly this layer for editing; returns nil when missing so an inherited action is not written as an override.
     public func control(index: Int, layer: Int) -> ControlActionMap? {
         if layer == 0 { return controls.first { $0.index == index } }
         return layers.first { $0.id == layer }?.controls.first { $0.index == index }
     }
 
-    /// 从基础层向高层逐个叠加；动作与该手势的重复设置一起继承。
+    /// Stacks layers from the base upward; an action is inherited together with that gesture's repeat setting.
     public func resolvedControl(index: Int, activeLayers: [Int]) -> ControlActionMap? {
         guard var result = control(index: index, layer: 0) else { return nil }
         for layer in Set(activeLayers).filter({ (1...3).contains($0) }).sorted() {
@@ -275,25 +368,28 @@ public struct HostKeymap: Codable, Equatable, Sendable {
                 result.pressAction = overlay.pressAction
                 result.pressBehavior = overlay.pressBehavior
                 result.pressTapCount = overlay.pressTapCount
+                result.pressHooks = overlay.pressHooks
             }
             if !overlay.inheritedGestures.contains(.doublePress) {
                 result.doublePress = overlay.doublePress
                 result.doublePressAction = overlay.doublePressAction
                 result.doublePressBehavior = overlay.doublePressBehavior
                 result.doublePressTapCount = overlay.doublePressTapCount
+                result.doublePressHooks = overlay.doublePressHooks
             }
             if !overlay.inheritedGestures.contains(.longPress) {
                 result.longPress = overlay.longPress
                 result.longPressAction = overlay.longPressAction
                 result.longPressBehavior = overlay.longPressBehavior
                 result.longPressTapCount = overlay.longPressTapCount
+                result.longPressHooks = overlay.longPressHooks
             }
         }
         result.inheritedGestures = []
         return result
     }
 
-    /// 导入入口先限制原始数据大小，再交给 Codable 检查字段与动作。
+    /// The import entry point limits the raw data size before Codable checks fields and actions.
     public static func decode(data: Data) throws -> HostKeymap {
         guard data.count <= maximumJSONBytes else { throw HostKeymapError.tooLarge }
         return try JSONDecoder().decode(Self.self, from: data)
@@ -317,8 +413,8 @@ public struct HostKeymap: Codable, Equatable, Sendable {
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         version = try values.decode(Int.self, forKey: .version)
-        // 新版动作可能无法解码，先报告版本不兼容，避免误报配置损坏。
-        guard (1...5).contains(version) else { throw HostKeymapError.unsupportedVersion }
+        // Actions from a newer version may not decode; report the version mismatch first rather than a corrupt configuration.
+        guard (1...6).contains(version) else { throw HostKeymapError.unsupportedVersion }
         controls = try values.decode([ControlActionMap].self, forKey: .controls)
         actionLibrary = try values.decodeIfPresent([NamedHostAction].self, forKey: .actionLibrary) ?? []
         layers = try values.decodeIfPresent([HostLayer].self, forKey: .layers) ?? []
@@ -326,5 +422,14 @@ public struct HostKeymap: Codable, Equatable, Sendable {
         longPressThreshold = try values.decode(TimeInterval.self, forKey: .longPressThreshold)
         try validate()
         normalizeVersion()
+    }
+}
+
+private extension ControlActionMap {
+    /// A layer switch on a double press, or beside one.
+    var switchesLayerOnce: Bool {
+        if case .momentaryLayer? = doublePressAction { return true }
+        if case .momentaryLayer = effectivePress { return effectiveDoublePress != nil }
+        return false
     }
 }

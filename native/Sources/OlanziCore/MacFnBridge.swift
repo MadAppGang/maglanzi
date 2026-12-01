@@ -9,27 +9,27 @@ import OSLog
 public enum InputPermission: Equatable, Sendable {
     case inputMonitoring, accessibility
 
-    public var title: String { self == .inputMonitoring ? "输入监控" : "辅助功能" }
+    public var title: String { self == .inputMonitoring ? "Input Monitoring" : "Accessibility" }
     public var settingsURL: URL {
         let pane = self == .inputMonitoring ? "Privacy_ListenEvent" : "Privacy_Accessibility"
         return URL(string: "x-apple.systempreferences:com.apple.preference.security?\(pane)")!
     }
 
-    /// 检查当前能力，不打开设备或采集按键；界面轮询与工作线程使用同一判据。
+    /// Checks current capability without opening the device or capturing keys; UI polling and the worker thread use the same test.
     public static func currentStatus() -> FnStatus {
         let access = NativeFnBackend().permissions()
         return FnStatus(inputPermission: access.input, accessibilityPermission: access.accessibility)
     }
 
     @MainActor public func requestAccess() {
-        // 在前台按钮的调用栈中请求，必须先于打开系统设置，不能绕行设备任务队列。
+        // Requested from the foreground button's call stack, before opening System Settings, without going through the device task queue.
         switch self {
         case .inputMonitoring:
             let hidGranted = IOHIDRequestAccess(kIOHIDRequestTypeListenEvent)
-            // 部分系统上 HID 请求直接返回拒绝，事件监听请求提供同一权限的系统入口。
+            // On some systems the HID request is denied outright; the event-tap request offers the system prompt for the same permission.
             let listenGranted = hidGranted || CGRequestListenEventAccess()
             Logger(subsystem: "com.mrcroxx.olanzi", category: "permissions")
-                .info("输入监控权限请求：HID=\(hidGranted)，事件监听=\(listenGranted)")
+                .info("Input Monitoring request: HID=\(hidGranted), event tap=\(listenGranted)")
         case .accessibility:
             if !AXIsProcessTrusted() {
                 let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
@@ -41,7 +41,7 @@ public enum InputPermission: Equatable, Sendable {
     }
 }
 
-/// Fn 为本机运行时桥接；所有状态只由设备工作线程访问。
+/// Fn is a local runtime bridge; only the device worker thread touches its state.
 public struct FnStatus: Equatable, Sendable {
     public var enabled: Bool
     public var active: Bool
@@ -50,6 +50,8 @@ public struct FnStatus: Equatable, Sendable {
     public var accessibilityPermission: Bool?
     public var error: String?
     public var events: Int
+    /// Layers held on the device, lowest first; the highest one wins.
+    public var activeLayers: [Int] = []
 
     public var missingPermissions: [InputPermission] {
         var missing: [InputPermission] = []
@@ -72,7 +74,7 @@ public struct FnStatus: Equatable, Sendable {
 }
 
 public enum FnReport {
-    /// AU05 使用一个 0x01 槽位作为自定义键；六个 0x01 是标准 rollover 错误。
+    /// AU05 uses one 0x01 slot as a custom key; six 0x01 values are the standard rollover error.
     public static func decode(reportID: Int, data: [UInt8]) -> Bool? {
         guard reportID == 3 else { return nil }
         let payload: ArraySlice<UInt8>
@@ -87,13 +89,13 @@ public enum FnReport {
         return codes.filter { $0 == 1 }.count == 1 && !codes.contains(2) && !codes.contains(3)
     }
 
-    /// 松开合成 Fn 时保留真实 Fn 和当前硬件修饰键。
+    /// Releasing the synthesized Fn keeps the real Fn and current hardware modifier keys.
     public static func flags(hardware: CGEventFlags, pressed: Bool) -> CGEventFlags {
         pressed ? hardware.union(.maskSecondaryFn) : hardware
     }
 }
 
-// 原生接口可替换为测试替身，回归测试不会访问输入设备或向桌面发送按键。
+// The native interface can be swapped for a test double, so regression tests never touch input devices or send keys to the desktop.
 protocol FnBackend: AnyObject {
     var callbackError: String? { get set }
     func permissions() -> (input: Bool?, accessibility: Bool)
@@ -109,7 +111,7 @@ private struct FnFailure: LocalizedError {
     var errorDescription: String? { message }
 }
 
-/// 标准输入接口与厂商接口分开打开，失败不会关闭厂商通道或停止心跳。
+/// The standard input interface opens separately from the vendor interface; a failure does not close the vendor channel or stop the heartbeat.
 final class NativeFnBackend: FnBackend {
     private let inputLog = Logger(subsystem: "com.mrcroxx.olanzi", category: "device-input")
     var callbackError: String?
@@ -145,8 +147,8 @@ final class NativeFnBackend: FnBackend {
 
     deinit { try? close() }
 
-    /// 预检可能仍返回拒绝，但当前进程已经可以监听；直接验证这一能力。
-    /// 仅请求键盘事件，避免鼠标监听成功掩盖键盘权限不足。
+    /// The preflight may still report denial while this process can already listen; verify that capability directly.
+    /// Requests only keyboard events, so a successful mouse tap cannot hide missing keyboard permission.
     private static func canListenToKeyboard() -> Bool {
         let mask = (CGEventMask(1) << CGEventType.keyDown.rawValue)
             | (CGEventMask(1) << CGEventType.keyUp.rawValue)
@@ -154,7 +156,7 @@ final class NativeFnBackend: FnBackend {
                                          options: .listenOnly, eventsOfInterest: mask,
                                          callback: { _, _, event, _ in Unmanaged.passUnretained(event) },
                                          userInfo: nil) else { return false }
-        // 不加入 run loop，因此回调不会执行；离开本作用域即撤销并释放探针。
+        // Not added to a run loop, so the callback never runs; the probe is invalidated and released on leaving this scope.
         defer { CFMachPortInvalidate(tap) }
         return CFMachPortIsValid(tap) && CGEvent.tapIsEnabled(tap: tap)
     }
@@ -164,16 +166,16 @@ final class NativeFnBackend: FnBackend {
         let listening = checkListening()
         let probe = listening ? nil : probeListening()
         let input = listening || probe == true
-        // 与 Digger 一样独立读取 AX；任何事件预检都不能阻止另一项权限刷新。
+        // Read AX independently, as Digger does; no event preflight may block refreshing the other permission.
         let posting = checkPosting()
         let accessibility = checkAccessibility()
-        // 只记录当前进程的权限结果，不读取键盘内容；跨界面与工作线程仅在状态改变时记录。
+        // Logs only this process's permission result, never keyboard content; UI and worker log only when the state changes.
         let diagnostic = "HID=\(hid.rawValue), CGListen=\(listening), ListenProbe=\(probe.map(String.init) ?? "skipped"), CGPost=\(posting), AX=\(accessibility)"
         Self.permissionLogLock.lock()
         let changed = Self.previousPermissionDiagnostic != diagnostic
         Self.previousPermissionDiagnostic = diagnostic
         Self.permissionLogLock.unlock()
-        if changed { Self.permissionLog.debug("权限预检：\(diagnostic, privacy: .public)") }
+        if changed { Self.permissionLog.debug("Permission preflight: \(diagnostic, privacy: .public)") }
         return (input, accessibility)
     }
 
@@ -181,14 +183,14 @@ final class NativeFnBackend: FnBackend {
         let access = permissions()
         let status = FnStatus(inputPermission: access.input, accessibilityPermission: access.accessibility)
         guard let permission = status.missingPermissions.first else { return }
-        // 一次只请求当前缺少的一项。系统提示交给主线程，不能阻塞设备心跳。
+        // Request only the one missing permission at a time. The system prompt goes to the main thread so it cannot block the device heartbeat.
         DispatchQueue.main.async {
             permission.requestAccess()
         }
     }
 
     static func matches(vendor: Int, product: Int, usagePage: Int, usage: Int) -> Bool {
-        // 接口 2 以 Consumer 集合开头，同一接口还承载键盘 Report ID 3。
+        // Interface 2 starts with a Consumer collection; the same interface also carries keyboard Report ID 3.
         vendor == 0xFFF1 && product == 0x00DD &&
             ((usagePage == 12 && usage == 1) || (usagePage == 1 && usage == 6))
     }
@@ -201,7 +203,7 @@ final class NativeFnBackend: FnBackend {
         var iterator: io_iterator_t = 0
         let result = IOServiceGetMatchingServices(kIOMainPortDefault, matching, &iterator)
         guard result == KERN_SUCCESS else {
-            throw FnFailure(message: "Fn 输入接口枚举失败：\(Self.hex(result))")
+            throw FnFailure(message: "Could not enumerate the Fn input interface: \(Self.hex(result))")
         }
         defer { IOObjectRelease(iterator) }
         var devices: [IOHIDDevice] = []
@@ -225,17 +227,17 @@ final class NativeFnBackend: FnBackend {
               onLost: @escaping (String) -> Void) throws {
         let devices = try candidates()
         guard devices.count == 1, let device = devices.first else {
-            throw FnFailure(message: "Fn 桥接需要恰好一个 Vibe Key 标准输入接口。")
+            throw FnFailure(message: "Fn bridging requires exactly one Vibe Key standard input interface.")
         }
         let result = IOHIDDeviceOpen(device, IOOptionBits(kIOHIDOptionsTypeNone))
         guard result == kIOReturnSuccess else {
             let detail: String
             switch UInt32(bitPattern: result) {
-            case 0xE00002E2: detail = "请在系统设置的输入监控中授权 Olanzi，然后重新打开 App"
-            case 0xE00002C5: detail = "输入接口被占用，请关闭 Studio 或其他抓包程序"
-            default: detail = "无法打开 Fn 输入接口"
+            case 0xE00002E2: detail = "Allow Molanzi under Input Monitoring in System Settings, then reopen the app"
+            case 0xE00002C5: detail = "The input interface is in use. Quit Studio or other capture tools"
+            default: detail = "Could not open the Fn input interface"
             }
-            throw FnFailure(message: "\(detail)（\(Self.hex(result))）。")
+            throw FnFailure(message: "\(detail) (\(Self.hex(result))).")
         }
         self.device = device
         self.onReport = onReport
@@ -243,13 +245,13 @@ final class NativeFnBackend: FnBackend {
         callbackError = nil
         do {
             _ = try physicalFn.isPressed()
-            // 独立源保留自己的事件状态；投递层级由 postFn 单独选择。
+            // The private source keeps its own event state; postFn chooses the posting tap separately.
             guard let source = CGEventSource(stateID: .privateState) else {
-                throw FnFailure(message: "无法创建 Mac Fn 事件源。")
+                throw FnFailure(message: "Could not create the Mac Fn event source.")
             }
             self.source = source
             guard let runLoop = CFRunLoopGetCurrent() else {
-                throw FnFailure(message: "无法取得 Fn 工作线程的 run loop。")
+                throw FnFailure(message: "Could not obtain the Fn worker's run loop.")
             }
             self.runLoop = runLoop
             let buffer = UnsafeMutablePointer<UInt8>.allocate(capacity: Self.bufferSize)
@@ -267,11 +269,11 @@ final class NativeFnBackend: FnBackend {
                 let owner = Unmanaged<NativeFnBackend>.fromOpaque(context).takeUnretainedValue()
                 guard let current = owner.device,
                       sender == Unmanaged.passUnretained(current).toOpaque() else { return }
-                owner.lost("Vibe Key 输入接口已断开。")
+                owner.lost("The Vibe Key input interface disconnected.")
             }, context)
             IOHIDDeviceScheduleWithRunLoop(device, runLoop, CFRunLoopMode.defaultMode.rawValue)
             scheduled = true
-            inputLog.info("AU05 标准输入接口已连接，等待设备报文")
+            inputLog.info("AU05 standard input interface connected, waiting for device reports")
         } catch {
             try? close()
             throw error
@@ -281,17 +283,17 @@ final class NativeFnBackend: FnBackend {
     private func receive(result: IOReturn, sender: UnsafeMutableRawPointer?, type: IOHIDReportType,
                          reportID: UInt32, report: UnsafeMutablePointer<UInt8>, count: CFIndex) {
         let senderMatches = device.map { sender == Unmanaged.passUnretained($0).toOpaque() } ?? false
-        inputLog.info("AU05 输入回调：结果=\(result)，来源匹配=\(senderMatches)，类型=\(type.rawValue)，报告=\(reportID)，长度=\(count)")
+        inputLog.info("AU05 input callback: result=\(result), sender match=\(senderMatches), type=\(type.rawValue), report=\(reportID), length=\(count)")
         guard let device, sender == Unmanaged.passUnretained(device).toOpaque(), type == kIOHIDReportTypeInput else { return }
         guard result == kIOReturnSuccess else {
-            lost("Fn 输入读取失败：\(Self.hex(result))")
+            lost("Could not read Fn input: \(Self.hex(result))")
             return
         }
         guard reportID == 3, count == 8 || count == 9 else { return }
         let bytes = Array(UnsafeBufferPointer(start: report, count: count))
         let fn = FnReport.decode(reportID: Int(reportID), data: bytes)
-        // 只记录目标设备的报文形态与 Fn 状态，不记录其他键盘或输入内容。
-        inputLog.info("AU05 键盘报文：长度=\(count)，Fn=\(String(describing: fn), privacy: .public)")
+        // Logs only the target device's report shape and Fn state, never other keyboards or input content.
+        inputLog.info("AU05 keyboard report: length=\(count), Fn=\(String(describing: fn), privacy: .public)")
         onReport?(Int(reportID), bytes)
     }
 
@@ -301,20 +303,20 @@ final class NativeFnBackend: FnBackend {
     }
 
     func postFn(pressed: Bool) throws {
-        guard let source else { throw FnFailure(message: "Mac Fn 事件源尚未就绪。") }
+        guard let source else { throw FnFailure(message: "The Mac Fn event source is not ready.") }
         var hardware = CGEventSource.flagsState(.hidSystemState)
         hardware.remove(.maskSecondaryFn)
         if try physicalFn.isPressed() { hardware.insert(.maskSecondaryFn) }
         let flags = FnReport.flags(hardware: hardware, pressed: pressed)
         guard let event = CGEvent(keyboardEventSource: source, virtualKey: 63, keyDown: pressed) else {
-            throw FnFailure(message: "无法创建 Mac Fn 事件。")
+            throw FnFailure(message: "Could not create the Mac Fn event.")
         }
-        // Fn 的按下与松开均为 flagsChanged，普通按键事件无法替代。
+        // Fn down and up are both flagsChanged; a normal key event cannot replace them.
         event.type = .flagsChanged
         event.flags = flags
-        // 豆包等输入法在 HID 层监听，投递到后面的 session 层会绕过这些监听器。
+        // Input methods such as Doubao listen at the HID level; posting at the later session level would bypass those listeners.
         event.post(tap: .cghidEventTap)
-        inputLog.info("Fn 事件已投递：按下=\(pressed)，标志=\(flags.rawValue)")
+        inputLog.info("Fn event posted: pressed=\(pressed), flags=\(flags.rawValue)")
     }
 
     func close() throws {
@@ -329,7 +331,7 @@ final class NativeFnBackend: FnBackend {
             }
             closeResult = IOHIDDeviceClose(device, IOOptionBits(kIOHIDOptionsTypeNone))
         }
-        // 回调取消、run loop 移除后才释放上下文引用与输入缓冲区。
+        // Release the context reference and input buffer only after the callback is cancelled and the run loop source removed.
         device = nil
         source = nil
         runLoop = nil
@@ -340,7 +342,7 @@ final class NativeFnBackend: FnBackend {
         buffer?.deallocate()
         buffer = nil
         if closeResult != kIOReturnSuccess {
-            throw FnFailure(message: "Fn 输入接口关闭失败：\(Self.hex(closeResult))")
+            throw FnFailure(message: "Could not close the Fn input interface: \(Self.hex(closeResult))")
         }
     }
 
@@ -424,15 +426,15 @@ public final class MacFnBridge {
             stop()
             guard !status.pressed else { return }
         }
-        // 演示不会创建事件源、访问硬件或报告真实桥接已激活。
+        // The demo never creates an event source, touches hardware or reports the real bridge as active.
         guard !demo else { status.active = false; return }
         guard now() >= nextRetry else { return }
         nextRetry = now() + 2
         do {
             guard updatePermissions() else {
                 stop()
-                let missing = status.missingPermissions.map(\.title).joined(separator: "、")
-                status.error = "Olanzi 需要\(missing)权限。请在系统设置中允许 Olanzi；授权后会自动复查。"
+                let missing = status.missingPermissions.map(\.title).joined(separator: " and ")
+                status.error = "Molanzi needs \(missing) permission. Allow Molanzi in System Settings; it checks again automatically once granted."
                 return
             }
             if !opened {
@@ -445,20 +447,20 @@ public final class MacFnBridge {
             status.error = nil
         } catch {
             stop()
-            status.error = "Mac Fn 桥接不可用：\(error.localizedDescription)"
+            status.error = "The Mac Fn bridge is unavailable: \(error.localizedDescription)"
         }
     }
 
     public func close() {
         connected = false
         online = nil
-        // worker 退出后不再 pump，为瞬时事件分配失败提供有界的最终重试。
+        // Once the worker exits there are no more pumps, so give transient event allocation failures one bounded final retry.
         for _ in 0..<3 {
             stop()
             if !status.pressed { break }
         }
         if status.pressed, let error = status.error {
-            fputs("Olanzi: \(error)\n", stderr)
+            fputs("Molanzi: \(error)\n", stderr)
         }
     }
 
@@ -480,14 +482,14 @@ public final class MacFnBridge {
         guard status.active, let pressed = FnReport.decode(reportID: reportID, data: data),
               pressed != status.pressed else { return }
         if pressed {
-            // 先保留可能已提交的按下状态；发送失败也必须尝试配对释放。
+            // Keep a possibly committed press first; a failed send must still try the matching release.
             status.pressed = true
             do {
-                guard let backend else { throw FnFailure(message: "Fn 事件源不存在。") }
+                guard let backend else { throw FnFailure(message: "The Fn event source is missing.") }
                 try backend.postFn(pressed: true)
                 status.events += 1
             } catch {
-                lost("Fn 报文处理失败：\(error.localizedDescription)")
+                lost("Could not process the Fn report: \(error.localizedDescription)")
             }
         } else {
             release()
@@ -504,13 +506,13 @@ public final class MacFnBridge {
     private func release() {
         guard status.pressed else { return }
         do {
-            guard let backend else { throw FnFailure(message: "Fn 事件源不存在。") }
+            guard let backend else { throw FnFailure(message: "The Fn event source is missing.") }
             try backend.postFn(pressed: false)
             status.pressed = false
             status.events += 1
         } catch {
             status.active = false
-            status.error = "Fn 松开事件发送失败：\(error.localizedDescription)"
+            status.error = "Could not send the Fn release event: \(error.localizedDescription)"
             fault = status.error
         }
     }
@@ -518,7 +520,7 @@ public final class MacFnBridge {
     private func stop() {
         status.active = false
         release()
-        // 释放失败时保留事件源供下一次 pump 重试，不把失败伪装成已松开。
+        // On release failure keep the event source for the next pump to retry, rather than pretending the key was released.
         guard !status.pressed, opened else { return }
         do { try backend?.close() }
         catch { status.error = error.localizedDescription }

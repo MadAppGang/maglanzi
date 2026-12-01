@@ -100,7 +100,7 @@ final class HostKeymapTests: XCTestCase {
         map.controls[0].longPressBehavior = .tap
         map.controls[1].longPress = [KeyEntry(code: 1)]
         XCTAssertEqual(try HostKeymap.decode(data: JSONEncoder().encode(map)), map)
-        let profile = HostProfile(name: "长按短按一次", keymap: map)
+        let profile = HostProfile(name: "Long press tap once", keymap: map)
         XCTAssertEqual(try HostProfile.decode(data: JSONEncoder().encode(profile)), profile)
         XCTAssertEqual(profile.keymap.controls[1].longPressBehavior, .hold)
     }

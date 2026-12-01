@@ -3,7 +3,7 @@ import XCTest
 
 final class HostProfileTests: XCTestCase {
     func testLegacyImportPreservesIdentityAndExportsOnlyV2() throws {
-        let old = KeyProfile(name: "旧配置", codes: DeviceProtocol.defaultCodes)
+        let old = KeyProfile(name: "Old profile", codes: DeviceProtocol.defaultCodes)
         let migrated = try HostProfile.decode(data: JSONEncoder().encode(old))
         XCTAssertEqual(migrated.id, old.id)
         XCTAssertEqual(migrated.name, old.name)
@@ -43,7 +43,7 @@ final class HostProfileTests: XCTestCase {
         map.controls[0].doublePress = []
         map.controls[1].longPress = [KeyEntry(code: 1)]
         map.doublePressWindow = 0.3; map.longPressThreshold = 0.8
-        var profile = HostProfile(name: "组合手势", keymap: map)
+        var profile = HostProfile(name: "Combined gestures", keymap: map)
         XCTAssertEqual(try HostProfile.decode(data: JSONEncoder().encode(profile)), profile)
         profile.version = 1
         XCTAssertThrowsError(try JSONEncoder().encode(profile))

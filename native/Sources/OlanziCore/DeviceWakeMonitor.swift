@@ -3,14 +3,14 @@ import IOKit
 import IOKit.hid
 
 protocol DeviceWakeMonitoring: AnyObject {
-    /// 物理活动后是否仍有标准 HID 按键按住；回调不能发起设备查询。
+    /// Whether a standard HID key is still held after physical activity; the callback must not start a device query.
     var onActivity: ((Bool) -> Void)? { get set }
     var error: String? { get }
     func open() throws
     func close()
 }
 
-/// 只解析 AU05 已确认的标准输入报告，不把直出按键再次转换为主机动作。
+/// Parses only the confirmed AU05 standard input reports; does not turn direct key output into host actions again.
 struct DeviceWakeReportParser {
     private var held: [UInt64: [UInt32: Bool]] = [:]
 
@@ -39,7 +39,7 @@ struct DeviceWakeReportParser {
             motion = payload.dropFirst().contains { $0 != 0 }
         default:
             guard payload[1] == 0 else { return nil }
-            // ErrorRollOver 也属于物理活动，不能因系统忽略该键码而无法唤醒。
+            // ErrorRollOver is physical activity too; it must still wake the device even though the system ignores that key code.
             pressed = payload[0] != 0 || payload.dropFirst(2).contains { $0 != 0 }
             motion = false
         }
@@ -50,7 +50,7 @@ struct DeviceWakeReportParser {
     }
 }
 
-/// 所有操作和回调均在设备工作线程执行；监听只读且不独占设备。
+/// All operations and callbacks run on the device worker thread; monitoring is read-only and does not seize the device.
 final class MacDeviceWakeMonitor: DeviceWakeMonitoring {
     var onActivity: ((Bool) -> Void)?
     private(set) var error: String?
@@ -77,14 +77,14 @@ final class MacDeviceWakeMonitor: DeviceWakeMonitoring {
     func open() throws {
         close()
         guard let matching = IOServiceMatching("IOHIDDevice"), let loop = CFRunLoopGetCurrent() else {
-            throw DeviceProtocolError.message("无法启动 Vibe Key 标准输入监听。")
+            throw DeviceProtocolError.message("Could not start monitoring the Vibe Key standard input.")
         }
         let dictionary = matching as NSMutableDictionary
         dictionary[kIOHIDVendorIDKey] = DeviceProtocol.vendorID
         dictionary[kIOHIDProductIDKey] = DeviceProtocol.productID
         var iterator: io_iterator_t = 0
         let result = IOServiceGetMatchingServices(kIOMainPortDefault, matching, &iterator)
-        guard result == KERN_SUCCESS else { throw failure("枚举标准输入接口失败", result) }
+        guard result == KERN_SUCCESS else { throw failure("Could not enumerate the standard input interfaces", result) }
         defer { IOObjectRelease(iterator) }
         runLoop = loop
         do {
@@ -103,9 +103,9 @@ final class MacDeviceWakeMonitor: DeviceWakeMonitoring {
                 guard (page == 1 && (usage == 2 || usage == 6)) || (page == 12 && usage == 1) else { continue }
                 var source: UInt64 = 0
                 let identified = IORegistryEntryGetRegistryEntryID(service, &source)
-                guard identified == KERN_SUCCESS else { throw failure("识别标准输入接口失败", identified) }
+                guard identified == KERN_SUCCESS else { throw failure("Could not identify the standard input interface", identified) }
                 let opened = IOHIDDeviceOpen(device, IOOptionBits(kIOHIDOptionsTypeNone))
-                guard opened == kIOReturnSuccess else { throw failure("打开标准输入接口失败", opened) }
+                guard opened == kIOReturnSuccess else { throw failure("Could not open the standard input interface", opened) }
                 let endpoint = Endpoint(device: device, source: source, monitor: self)
                 endpoints.append(endpoint)
                 let context = Unmanaged.passUnretained(endpoint).toOpaque()
@@ -115,7 +115,7 @@ final class MacDeviceWakeMonitor: DeviceWakeMonitoring {
                     guard sender == Unmanaged.passUnretained(endpoint.device).toOpaque() else { return }
                     guard let monitor = endpoint.monitor, monitor.error == nil else { return }
                     guard result == kIOReturnSuccess else {
-                        monitor.error = monitor.failure("读取标准输入报文失败", result).localizedDescription
+                        monitor.error = monitor.failure("Could not read the standard input report", result).localizedDescription
                         return
                     }
                     guard type == kIOHIDReportTypeInput, length > 0, length <= 64 else { return }
@@ -128,12 +128,12 @@ final class MacDeviceWakeMonitor: DeviceWakeMonitoring {
                     guard let context else { return }
                     let endpoint = Unmanaged<Endpoint>.fromOpaque(context).takeUnretainedValue()
                     guard sender == Unmanaged.passUnretained(endpoint.device).toOpaque() else { return }
-                    endpoint.monitor?.error = "Vibe Key 标准输入接口已断开，正在等待重新连接。"
+                    endpoint.monitor?.error = "The Vibe Key standard input interface disconnected. Waiting for it to reconnect."
                 }, context)
                 IOHIDDeviceScheduleWithRunLoop(device, loop, CFRunLoopMode.defaultMode.rawValue)
             }
             guard !endpoints.isEmpty else {
-                throw DeviceProtocolError.message("未找到 Vibe Key 标准输入接口，无法监听按键唤醒。")
+                throw DeviceProtocolError.message("Could not find the Vibe Key standard input interface, so key presses cannot wake it.")
             }
         } catch {
             close()
@@ -159,10 +159,10 @@ final class MacDeviceWakeMonitor: DeviceWakeMonitoring {
     private func failure(_ message: String, _ result: IOReturn) -> DeviceProtocolError {
         let detail: String
         switch UInt32(bitPattern: result) {
-        case 0xE00002E2: detail = "输入监控权限不足，请在系统设置中授权 Olanzi 后重新启动"
-        case 0xE00002C5: detail = "接口被占用，请关闭 Studio 或其他抓包进程"
-        default: detail = "请检查接收器连接和输入监控权限"
+        case 0xE00002E2: detail = "Input Monitoring permission is missing. Allow Molanzi in System Settings and restart it"
+        case 0xE00002C5: detail = "The interface is in use. Quit Studio or other capture tools"
+        default: detail = "Check the receiver connection and Input Monitoring permission"
         }
-        return .message(String(format: "%@：%@（0x%08X）。", message, detail, UInt32(bitPattern: result)))
+        return .message(String(format: "%@: %@ (0x%08X).", message, detail, UInt32(bitPattern: result)))
     }
 }

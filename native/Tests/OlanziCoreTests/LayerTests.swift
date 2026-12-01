@@ -34,6 +34,102 @@ final class LayerTests: XCTestCase {
         XCTAssertEqual(router.receive(up(1), at: 0.4), [.end(index: 1)])
     }
 
+    func testClickAppliesTheLayerToOneAction() {
+        var router = GestureRouter()
+        _ = router.configure(map())
+        func tap(_ index: Int, _ time: TimeInterval) -> [GestureTransition] {
+            router.receive(down(index), at: time) + router.receive(up(index), at: time + 0.1)
+        }
+        XCTAssertEqual(tap(0, 0), [])
+        XCTAssertEqual(router.activeLayers, [1])
+        // No time limit.
+        XCTAssertEqual(router.advance(to: 60), [])
+        XCTAssertEqual(tap(1, 61), [.begin(index: 1, entries: upper), .end(index: 1)])
+        XCTAssertEqual(router.activeLayers, [])
+        XCTAssertEqual(tap(1, 62), [.begin(index: 1, entries: base), .end(index: 1)])
+        // A second click of the layer key takes it back.
+        _ = tap(0, 63)
+        _ = tap(0, 64)
+        XCTAssertEqual(router.activeLayers, [])
+        // A hold without use ends with the release.
+        _ = router.receive(down(0), at: 65)
+        _ = router.receive(up(0), at: 66)
+        XCTAssertEqual(router.activeLayers, [])
+        _ = tap(0, 67)
+        _ = router.cancel()
+        XCTAssertEqual(router.activeLayers, [])
+    }
+
+    func testKnobTicksInARowShareTheLayer() {
+        var router = GestureRouter()
+        _ = router.configure(map())
+        _ = router.receive(down(0), at: 0)
+        _ = router.receive(up(0), at: 0.1)
+        XCTAssertEqual(router.receive(down(4), at: 5), pulse(upper, 4))
+        XCTAssertEqual(router.receive(down(4), at: 5.8), pulse(upper, 4))
+        XCTAssertEqual(router.receive(down(4), at: 6.7), pulse(upper, 4))
+        XCTAssertEqual(router.receive(down(4), at: 7.8), pulse(base, 4))
+    }
+
+    func testEachGestureSwitchesItsOwnLayer() throws {
+        var configuration = map()
+        configuration.controls[0].doublePressAction = .momentaryLayer(2)
+        configuration.controls[0].longPressAction = .momentaryLayer(3)
+        configuration.layers.append(HostLayer(id: 2, controls: [ControlActionMap(index: 1, press: highest)]))
+        try configuration.validate()
+        XCTAssertEqual(configuration.version, 6)
+        XCTAssertEqual(try HostKeymap.decode(data: JSONEncoder().encode(configuration)), configuration)
+        var router = GestureRouter()
+        _ = router.configure(configuration)
+        func tap(_ index: Int, _ time: TimeInterval) -> [GestureTransition] {
+            router.receive(down(index), at: time) + router.receive(up(index), at: time + 0.05)
+        }
+        _ = tap(0, 0)
+        _ = router.advance(to: 1)
+        XCTAssertEqual(router.activeLayers, [1])
+        XCTAssertEqual(tap(1, 2), [.begin(index: 1, entries: upper), .end(index: 1)])
+        _ = tap(0, 3); _ = tap(0, 3.1)
+        XCTAssertEqual(router.activeLayers, [2])
+        XCTAssertEqual(tap(1, 4), [.begin(index: 1, entries: highest), .end(index: 1)])
+        XCTAssertEqual(router.activeLayers, [])
+        _ = router.receive(down(0), at: 5)
+        _ = router.advance(to: 5.6)
+        XCTAssertEqual(router.activeLayers, [3])
+        _ = router.receive(up(0), at: 6)
+        XCTAssertEqual(router.activeLayers, [])
+        // Without a long press action, holding holds the single-press layer.
+        configuration.controls[0].longPressAction = nil
+        _ = router.configure(configuration)
+        _ = router.receive(down(0), at: 7)
+        _ = router.advance(to: 7.6)
+        XCTAssertEqual(router.activeLayers, [1])
+        _ = router.receive(up(0), at: 8)
+        XCTAssertEqual(router.activeLayers, [])
+        // Repeating the double click takes its layer back.
+        _ = tap(0, 9); _ = tap(0, 9.1)
+        _ = tap(0, 10); _ = tap(0, 10.1)
+        XCTAssertEqual(router.activeLayers, [])
+    }
+
+    func testActiveLayersFollowTheHeldControls() {
+        var configuration = map()
+        configuration.controls[3].pressAction = .momentaryLayer(3)
+        configuration.controls[2].pressAction = .momentaryLayer(1)
+        var router = GestureRouter()
+        _ = router.configure(configuration)
+        XCTAssertEqual(router.activeLayers, [])
+        _ = router.receive(down(3), at: 0)
+        _ = router.receive(down(0), at: 0.1)
+        _ = router.receive(down(2), at: 0.2)
+        XCTAssertEqual(router.activeLayers, [1, 3])
+        _ = router.receive(up(0), at: 0.3)
+        XCTAssertEqual(router.activeLayers, [1, 3])
+        _ = router.receive(up(2), at: 1)
+        XCTAssertEqual(router.activeLayers, [3])
+        _ = router.cancel()
+        XCTAssertEqual(router.activeLayers, [])
+    }
+
     func testTransparentControlsAndRotationsUseActiveLayers() {
         var router = GestureRouter()
         _ = router.configure(map())
@@ -65,9 +161,9 @@ final class LayerTests: XCTestCase {
         XCTAssertEqual(router.receive(down(1), at: 0.6), [.begin(index: 1, entries: highest)])
         _ = router.receive(up(1), at: 0.7)
         _ = router.receive(up(2), at: 0.8)
-        // 先激活高层，再通过透明键激活低层，仍以高编号为优先。
+        // Activate the higher layer first, then a lower one through a transparent key; the higher number still wins.
         _ = router.receive(down(3), at: 1)
-        // 高层覆盖键 0，使用另一透明切层键进入低层。
+        // The higher layer overrides key 0; another transparent layer-switch key enters the lower layer.
         configuration.controls[2].pressAction = .momentaryLayer(1)
         _ = router.configure(configuration)
         _ = router.receive(up(3), at: 1.1)
@@ -171,7 +267,7 @@ final class LayerTests: XCTestCase {
 
     func testLibraryActionsResolveWithinLayer() throws {
         var configuration = map()
-        let item = NamedHostAction(name: "宏", slot: 0, action: .macro([.keyboard(highest)]))
+        let item = NamedHostAction(name: "Macro", slot: 0, action: .macro([.keyboard(highest)]))
         configuration.actionLibrary = [item]
         configuration.layers[0].controls[0].pressAction = .library(item.id)
         try configuration.validate()
@@ -229,7 +325,8 @@ final class LayerTests: XCTestCase {
         for index in 0..<6 {
             var invalid = map()
             invalid.controls[index].doublePressAction = .momentaryLayer(1)
-            XCTAssertThrowsError(try invalid.validate())
+            if index < 4 { XCTAssertNoThrow(try invalid.validate()) }
+            else { XCTAssertThrowsError(try invalid.validate()) }
             invalid = map()
             invalid.controls[index].longPressAction = .momentaryLayer(1)
             if index < 4 { XCTAssertNoThrow(try invalid.validate()) }
@@ -250,7 +347,7 @@ final class LayerTests: XCTestCase {
         }
         var invalid = map()
         invalid.controls[0].doublePress = []
-        XCTAssertThrowsError(try invalid.validate())
+        XCTAssertNoThrow(try invalid.validate())
         invalid = map()
         invalid.controls[0].longPress = []
         XCTAssertNoThrow(try invalid.validate())
@@ -262,7 +359,7 @@ final class LayerTests: XCTestCase {
     }
 
     func testPrimaryLayerSupportsAllKeyboardLongModesWithoutDelayingLayer() throws {
-        for behavior in LongPressBehavior.allCases {
+        for behavior in [LongPressBehavior.hold, .tap, .burst] {
             var configuration = map()
             configuration.controls[0].longPress = highest
             configuration.controls[0].longPressBehavior = behavior

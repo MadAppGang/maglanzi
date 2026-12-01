@@ -12,17 +12,17 @@ public enum MacKeyEmitterError: LocalizedError, Equatable {
     public var errorDescription: String? {
         switch self {
         case .unsupportedType(let type):
-            return String(format: "当前不支持类型 0x%02X 的设备键位，只支持普通键盘类型 0x02。", type)
+            return String(format: "Device mapping type 0x%02X is not supported. Only keyboard type 0x02 is supported.", type)
         case .unsupportedCode(let code):
-            return String(format: "键码 0x%02X 没有可用的 macOS 虚拟键映射（F21–F24 暂不支持）。", code)
-        case .tooManyEntries: return "单个控件的组合键不能超过 24 项。"
-        case .sourceUnavailable: return "无法创建 macOS 键盘事件源。"
-        case .eventUnavailable(let code): return String(format: "无法创建键码 0x%02X 的 macOS 键盘事件。", code)
+            return String(format: "Key code 0x%02X has no macOS virtual-key mapping (F21–F24 are not supported yet).", code)
+        case .tooManyEntries: return "A control's key combination must not exceed 24 entries."
+        case .sourceUnavailable: return "Could not create a macOS keyboard event source."
+        case .eventUnavailable(let code): return String(format: "Could not create a macOS keyboard event for key code 0x%02X.", code)
         }
     }
 }
 
-/// 由设备工作线程使用；控件的按住状态、重复报文和跨控件引用计数由调用者管理。
+/// Used by the device worker thread; the caller manages control holds, repeat reports and cross-control reference counts.
 public final class MacKeyEmitter {
     private static let logger = Logger(subsystem: "com.mrcroxx.olanzi", category: "emitter")
     private let hardwareFlags: () -> CGEventFlags
@@ -45,7 +45,7 @@ public final class MacKeyEmitter {
         post = { $0.post(tap: .cghidEventTap) }
     }
 
-    // 测试只替换事件发布与硬件旗标，不向桌面发键，不读取其他键盘内容。
+    // Tests replace only event posting and hardware flags; they never send keys to the desktop or read other keyboards.
     init(hardwareFlags: @escaping () -> CGEventFlags,
          physicalFn: (() throws -> Bool)? = nil,
          physicalModifiers: (() throws -> CGEventFlags)? = nil,
@@ -61,14 +61,14 @@ public final class MacKeyEmitter {
         self.post = post
     }
 
-    /// 在桥接就绪时提前监听，不能等用户按下 AU05 后才开始记录真实修饰键。
+    /// Starts listening as soon as the bridge is ready, rather than waiting for an AU05 press to begin tracking real modifier keys.
     func prepareFnMonitoring() throws {
         if let physicalModifiers { _ = try physicalModifiers() }
         else if let physicalFn { _ = try physicalFn() }
     }
 
-    /// heldModifiers 必须包含本次以外仍按住的控件；up 时也不能丢弃其他控件的修饰键。
-    /// 所有类型、键码和事件分配先整体校验，再开始提交，避免后半配置无效留下半组按下。
+    /// heldModifiers must include controls still held besides this one; an up must not drop other controls' modifier keys either.
+    /// Validates all types, key codes and event allocations before committing, so an invalid tail cannot leave half a combination pressed.
     @discardableResult
     public func emit(entries: [KeyEntry], pressed: Bool, heldModifiers: CGEventFlags = []) throws -> Int {
         let codes = try Self.validatedCodes(entries)
@@ -79,8 +79,8 @@ public final class MacKeyEmitter {
         if source == nil { source = sourceFactory() }
         guard let source else { throw MacKeyEmitterError.sourceUnavailable }
 
-        // HID 汇总状态也包含本 App 合成的 Cmd/Shift/Option/Control/Fn 及左右侧位。
-        // 真实修饰键由独立监听重建；本 App 的按住状态只由 remaining/heldModifiers 合并。
+        // The HID aggregate state also includes the Cmd/Shift/Option/Control/Fn and side bits this app synthesized.
+        // Real modifier keys are rebuilt by a separate monitor; this app's holds come only from remaining/heldModifiers.
         var physical = hardwareFlags()
         if let physicalModifiers {
             let modifiers = try physicalModifiers()
@@ -103,7 +103,7 @@ public final class MacKeyEmitter {
                 if pressed { remaining.append(code) }
                 else { remaining.removeAll { $0 == code } }
             }
-            // Caps Lock 是锁定状态：按下切换、松开保持，不能实现成仅按住时大写。
+            // Caps Lock is a lock: press toggles, release keeps it; it cannot be implemented as uppercase-while-held.
             if code == 0x39 && pressed { plannedCaps.toggle() }
             var flags = physical.union(heldModifiers).union(Self.flags(forCodes: remaining))
             if plannedCaps { flags.insert(.maskAlphaShift) }
@@ -112,9 +112,9 @@ public final class MacKeyEmitter {
                   let event = eventFactory(source, virtualKey, pressed) else {
                 throw MacKeyEmitterError.eventUnavailable(code)
             }
-            // F1–F20 的按下和松开自带 function 类别位，与物理 Fn 是否按住无关。
-            // 按虚拟键分类，让 Print Screen 等映射到 F13–F15 的别名保持一致；
-            // 不加入 modifiers/remaining，避免把功能键变成持续按住的 Fn。
+            // F1–F20 down and up carry their own function category bit, regardless of whether the physical Fn is held.
+            // Classify by virtual key so aliases mapped to F13–F15, such as Print Screen, behave the same;
+            // do not add to modifiers/remaining, so function keys never become a held Fn.
             if Self.functionVirtualKeys.contains(virtualKey) { flags.insert(.maskSecondaryFn) }
             event.type = (!modifier.isEmpty || code == 0x39) ? .flagsChanged : pressed ? .keyDown : .keyUp
             event.flags = flags
@@ -124,7 +124,7 @@ public final class MacKeyEmitter {
         for item in events {
             try post(item.event)
             capsLock = item.caps
-            // 仅记录本 App 为 AU05 生成的事件元数据，不采集其他键盘的按键内容。
+            // Logs only event metadata this app generates for AU05, never key content from other keyboards.
             Self.logger.debug("type=\(item.event.type.rawValue, privacy: .public) keycode=\(item.event.getIntegerValueField(.keyboardEventKeycode), privacy: .public) flags=\(item.event.flags.rawValue, privacy: .public)")
         }
         return events.count
@@ -137,7 +137,7 @@ public final class MacKeyEmitter {
         105, 107, 113, 106, 64, 79, 80, 90
     ]
 
-    /// Caps Lock 不属于持续按住的修饰键；其锁定状态由系统旗标和发射器共同维护。
+    /// Caps Lock is not a held modifier key; its lock state is kept by the system flags and the emitter together.
     public static func modifierFlags(for entries: [KeyEntry]) -> CGEventFlags {
         flags(forCodes: entries.filter { $0.type == 2 }.map(\.code))
     }
@@ -147,7 +147,7 @@ public final class MacKeyEmitter {
     }
 
     private static func modifierFlags(forCode code: UInt8) -> CGEventFlags {
-        // 低位使用 IOLLEvent.h 的左右键标记，保留左右修饰键与组合语义。
+        // Low bits use the side markers from IOLLEvent.h, preserving left/right modifier keys and combination semantics.
         switch code {
         case 1: return .maskSecondaryFn
         case 0xE0: return [.maskControl, CGEventFlags(rawValue: 0x0001)]
@@ -175,7 +175,7 @@ public final class MacKeyEmitter {
         return codes
     }
 
-    /// HID usage → macOS 虚拟键；遵循 Apple USB2ADB 映射，未定义的 F21–F24 明确拒绝。
+    /// HID usage → macOS virtual key; follows Apple's USB2ADB mapping and explicitly rejects the undefined F21–F24.
     public static func virtualKey(for code: UInt8) -> CGKeyCode? {
         switch code {
         case 1: return 0x3F

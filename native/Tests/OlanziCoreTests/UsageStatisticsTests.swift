@@ -97,7 +97,7 @@ private final class UsageTestTransport: DeviceTransport {
     func readKey(index: Int) throws -> KeyBinding {
         return KeyBinding(index: index, entries: [KeyEntry(code: 0x28)])
     }
-    func writeKey(index: Int, code: UInt8) throws { XCTFail("统计不能写设备") }
+    func writeKey(index: Int, code: UInt8) throws { XCTFail("Statistics must not write to the device") }
 }
 
 extension UsageStatisticsTests {
@@ -108,7 +108,7 @@ extension UsageStatisticsTests {
         let store = UsageStatisticsStore(url: directory.appendingPathComponent("usage.json"))
         let bytes = Data("invalid".utf8)
         try bytes.write(to: store.url)
-        let ready = expectation(description: "演示七天统计")
+        let ready = expectation(description: "Demo seven-day statistics")
         ready.assertForOverFulfill = false
         let service = NativeDeviceService(demo: true, transportFactory: { DemoHIDTransport() },
             usageStore: store) { snapshot in
@@ -116,7 +116,7 @@ extension UsageStatisticsTests {
             }
         service.start()
         wait(for: [ready], timeout: 3)
-        let stopped = expectation(description: "停止")
+        let stopped = expectation(description: "Stopped")
         service.stop { stopped.fulfill() }
         wait(for: [stopped], timeout: 3)
         XCTAssertEqual(try Data(contentsOf: store.url), bytes)
@@ -127,11 +127,11 @@ extension UsageStatisticsTests {
         try Data().write(to: directory)
         defer { try? FileManager.default.removeItem(at: directory) }
         let store = UsageStatisticsStore(url: directory.appendingPathComponent("usage.json"))
-        let forwarded = expectation(description: "存储失败仍转发")
+        let forwarded = expectation(description: "Input still forwarded when storage fails")
         forwarded.assertForOverFulfill = false
-        let ready = expectation(description: "已统计输入")
+        let ready = expectation(description: "Input counted")
         ready.assertForOverFulfill = false
-        let failed = expectation(description: "保存失败可见")
+        let failed = expectation(description: "Save failure is visible")
         failed.assertForOverFulfill = false
         let service = NativeDeviceService(demo: false, transportFactory: { UsageTestTransport() },
             loadHostKeymap: { .defaultKeymap }, bridgeFactory: {
@@ -144,7 +144,7 @@ extension UsageStatisticsTests {
             }
         service.start()
         wait(for: [ready, forwarded], timeout: 3)
-        let stopped = expectation(description: "停止并落盘")
+        let stopped = expectation(description: "Stopped and flushed to disk")
         service.stop { stopped.fulfill() }
         wait(for: [stopped, failed], timeout: 3)
     }

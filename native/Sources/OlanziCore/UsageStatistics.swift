@@ -15,7 +15,7 @@ public struct UsageDay: Codable, Equatable, Sendable, Identifiable {
     }
 }
 
-/// 只保存本地按日聚合，不保存键码、文字或逐次操作时间。
+/// Stores only local daily totals; never key codes, text or per-action times.
 struct UsageStatisticsStore {
     let url: URL
     init(url: URL = FileManager.default.homeDirectoryForCurrentUser
@@ -25,13 +25,13 @@ struct UsageStatisticsStore {
     func load() throws -> [UsageDay] {
         guard FileManager.default.fileExists(atPath: url.path) else { return [] }
         let data = try Data(contentsOf: url)
-        guard data.count <= 128_000 else { throw DeviceProtocolError.message("使用统计文件过大。") }
+        guard data.count <= 128_000 else { throw DeviceProtocolError.message("The usage statistics file is too large.") }
         let days = try JSONDecoder().decode([UsageDay].self, from: data)
         guard days.count <= 30, Set(days.map(\.date)).count == days.count,
               days.allSatisfy({ $0.keyPresses >= 0 && $0.keyPresses <= 1_000_000_000 &&
                   $0.knobTurns >= 0 && $0.knobTurns <= 1_000_000_000 &&
                   $0.activeSeconds.isFinite && $0.activeSeconds >= 0 && $0.activeSeconds <= 90_000 }) else {
-            throw DeviceProtocolError.message("使用统计文件内容无效。")
+            throw DeviceProtocolError.message("The usage statistics file is invalid.")
         }
         return days
     }
@@ -43,7 +43,7 @@ struct UsageStatisticsStore {
     }
 }
 
-/// 活跃时长是操作后 30 秒窗口的并集，只结算已经过去的时间。
+/// Active time is the union of 30-second windows after each action, counting only time already elapsed.
 struct UsageStatistics {
     private(set) var days: [UsageDay]
     private var held = Set<Int>()
@@ -53,7 +53,7 @@ struct UsageStatistics {
 
     init(days: [UsageDay] = [], calendar: Calendar = .current) {
         self.calendar = calendar
-        // 时区变化后重新归到本地日期，避免同一天出现两根图柱。
+        // After a time zone change, regroup by local date so one day does not get two bars.
         var grouped: [Date: UsageDay] = [:]
         for value in days {
             let date = calendar.startOfDay(for: value.date)
@@ -77,7 +77,7 @@ struct UsageStatistics {
             guard held.insert(event.index).inserted else { return }
             modifyDay(at: now) { $0.keyPresses += 1 }
         } else {
-            // 旋钮每个 down 都是独立脉冲，设备不保证每次都发送 up。
+            // Every knob down is a separate pulse, and the device does not always send an up.
             modifyDay(at: now) { $0.knobTurns += 1 }
         }
         activate(at: now)
@@ -95,7 +95,7 @@ struct UsageStatistics {
                 modifyDay(at: position) { $0.activeSeconds += seconds }
                 position = boundary
             }
-            // 时钟回拨不能重复计算此前已结算的区间。
+            // A clock moving backwards must not recount intervals already settled.
             cursor = max(start, now)
             if now >= deadline { activeUntil = nil; cursor = nil }
         }

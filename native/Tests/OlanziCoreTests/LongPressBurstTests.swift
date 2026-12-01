@@ -23,7 +23,7 @@ final class LongPressBurstTests: XCTestCase {
         object["controls"] = controls
         let old = try HostKeymap.decode(data: JSONSerialization.data(withJSONObject: object))
         XCTAssertTrue(old.controls.allSatisfy { $0.longPressTapCount == 2 })
-        let profile = HostProfile(name: "连按七次", keymap: map(count: 7))
+        let profile = HostProfile(name: "Tap seven times", keymap: map(count: 7))
         XCTAssertEqual(try HostProfile.decode(data: JSONEncoder().encode(profile)), profile)
         XCTAssertEqual(try HostKeymap.decode(data: JSONEncoder().encode(profile.keymap)), profile.keymap)
     }
@@ -194,10 +194,10 @@ final class LongPressBurstTests: XCTestCase {
                 if entries.contains(where: { $0.code == 0x28 }) {
                     if pressed {
                         downAttempts += 1
-                        if failDown { throw DeviceProtocolError.message("模拟部分按下失败") }
+                        if failDown { throw DeviceProtocolError.message("Simulated partial press failure") }
                     } else if upFailures > 0 {
                         upFailures -= 1
-                        throw DeviceProtocolError.message("模拟释放失败")
+                        throw DeviceProtocolError.message("Simulated release failure")
                     }
                 }
             })

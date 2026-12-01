@@ -6,8 +6,6 @@ A native macOS driver for **Ulanzi Vibe Key (AU05)** with a **VIA-style visual
 keymap**. Customize its keys and knob, jump to apps, record macros, and build
 four layers of shortcuts for your workflow.
 
-> 🌐 [中文](README.zh.md)
->
 > 📚 [Features](#features) · [Get started](#get-started) · [Development](#development) · [Documentation](#documentation)
 
 ![Olanzi keymap with the Vibe Key, gesture assignments, and key picker](docs/images/keymap-en.png)
@@ -75,14 +73,37 @@ in up to 32 ordered steps.
 
 ![Native macro editor with an application switch, a delay, and a keyboard shortcut](docs/images/macros-en.png)
 
+### Run scripts, Shortcuts, and combinations
+
+- **Scripts.** Run a Shell or AppleScript action with a time limit.
+- **Apple Shortcuts.** Pick a shortcut from this Mac and run it from a key.
+- **Combinations.** Run several library actions one by one or all at once.
+- **Before and after actions.** Run an action before the main one and another
+  after it has finished, for example around a hold or a repeat.
+- **Auto-repeat.** Click to repeat an action until the next click, or hold it on a long press.
+
+Scripts and Shortcuts from an imported profile stay disabled until you approve them.
+
+### Dictate with your own AI providers
+
+Press a key, speak, and press it again, or hold it with a long press. Olanzi records the microphone, transcribes the
+audio, optionally edits the text with a language model and your instructions,
+then pastes it or keeps it on the clipboard. No other app is needed.
+
+- **Speech to text:** OpenAI, Groq, Google Gemini, Deepgram, ElevenLabs, Mistral.
+- **Text cleanup:** OpenAI, Anthropic, Google Gemini, Groq, Mistral, OpenRouter,
+  or any OpenAI-compatible server.
+
+Audio and text go to the providers you choose. API keys stay in the Keychain.
+
 ### Four layers for different workflows
 
 Keep everyday shortcuts on **Layer 0** and build alternate layouts on
 **Layers 1–3**. One layer might hold navigation keys, another editing
 shortcuts, and another app actions or macros.
 
-Assign **MO(1)** to a key to activate Layer 1 while it is held; release it to
-return. Override only the actions you need. A **▽** inherits the action from
+Assign **MO(1)** to a key: click it and the next action uses Layer 1, or hold it
+to stay on Layer 1 until you release it. Override only the actions you need. A **▽** inherits the action from
 lower active layers, so shared shortcuts need not be configured again.
 Clicking a layer number selects the layout to edit.
 
@@ -100,13 +121,12 @@ Clicking a layer number selects the layout to edit.
 - **Battery and idle controls.** See battery and charging status, choose an
   idle keepalive timeout, and resume from Settings or the menu bar. Pausing
   keepalive also pauses host layers, gestures, and macros.
-- **English and Chinese.** Change the interface language immediately without
-  losing your draft. Device controls, connection help, and profiles share one
-  Settings page, also available with **⌘,**.
+- **One Settings page.** Device controls, connection help, and profiles share
+  one Settings page, also available with **⌘,**.
 - **Try it without hardware.** Demo mode lets you explore the interface with
   simulated device data and temporary configurations.
 
-![Settings with language, device status, keepalive, connection help, and profiles](docs/images/device-en.png)
+![Settings with device status, keepalive, connection help, and profiles](docs/images/device-en.png)
 
 ## Get started
 

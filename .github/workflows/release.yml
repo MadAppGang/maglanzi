@@ -1,0 +1,141 @@
+name: Release
+
+# A pushed v* tag builds, signs, notarizes and attaches the DMG to a draft GitHub Release.
+# A manual run on a branch does the same but keeps the DMG as a workflow artifact;
+# a manual run on a tag publishes like a pushed tag.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  macos:
+    name: Signed, notarized DMG
+    runs-on: macos-15
+    timeout-minutes: 90
+    # Secrets go only to the steps that use them, so the build and tests never see them.
+    env:
+      OLANZI_APP_PATH: ${{ github.workspace }}/build/release/Molanzi.app
+      OLANZI_DMG_DIR: ${{ github.workspace }}/build/release
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Check secrets
+        env:
+          MACOS_CERTIFICATE_P12_BASE64: ${{ secrets.MACOS_CERTIFICATE_P12_BASE64 }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          APP_STORE_CONNECT_API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+          APP_STORE_CONNECT_API_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_API_ISSUER_ID }}
+          APP_STORE_CONNECT_API_KEY_P8_BASE64: ${{ secrets.APP_STORE_CONNECT_API_KEY_P8_BASE64 }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+        run: |
+          missing=()
+          for name in MACOS_CERTIFICATE_P12_BASE64 MACOS_CERTIFICATE_PASSWORD; do
+            [[ -n "${!name}" ]] || missing+=("$name")
+          done
+          if [[ -n "$APP_STORE_CONNECT_API_KEY_P8_BASE64" || -z "$APPLE_ID" ]]; then
+            for name in APP_STORE_CONNECT_API_KEY_ID APP_STORE_CONNECT_API_ISSUER_ID APP_STORE_CONNECT_API_KEY_P8_BASE64; do
+              [[ -n "${!name}" ]] || missing+=("$name")
+            done
+          else
+            for name in APPLE_TEAM_ID APPLE_APP_SPECIFIC_PASSWORD; do
+              [[ -n "${!name}" ]] || missing+=("$name")
+            done
+          fi
+          if (( ${#missing[@]} )); then
+            for name in "${missing[@]}"; do
+              echo "::error title=Missing secret::Repository secret $name is not set. See the release setup notes."
+            done
+            exit 1
+          fi
+
+      - name: Check tag matches app version
+        if: github.ref_type == 'tag'
+        run: |
+          version="$(plutil -extract CFBundleShortVersionString raw -o - native/Resources/Info.plist)"
+          if [[ "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "::error title=Version mismatch::Tag $GITHUB_REF_NAME does not match CFBundleShortVersionString $version in native/Resources/Info.plist. Expected tag v$version."
+            exit 1
+          fi
+
+      - name: Toolchain
+        run: |
+          swift --version
+          xcrun notarytool --version
+
+      - name: Native runtime tests
+        run: make test
+
+      - name: Import signing certificate
+        env:
+          MACOS_CERTIFICATE_P12_BASE64: ${{ secrets.MACOS_CERTIFICATE_P12_BASE64 }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+        run: ./tools/import-signing-certificate.sh import
+
+      - name: Write App Store Connect API key
+        env:
+          APP_STORE_CONNECT_API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+          APP_STORE_CONNECT_API_KEY_P8_BASE64: ${{ secrets.APP_STORE_CONNECT_API_KEY_P8_BASE64 }}
+        run: |
+          if [[ -z "$APP_STORE_CONNECT_API_KEY_P8_BASE64" ]]; then
+            echo "No API key secret; notarizing with the Apple ID secrets."
+            exit 0
+          fi
+          key="$RUNNER_TEMP/AuthKey_$APP_STORE_CONNECT_API_KEY_ID.p8"
+          (umask 077 && printf '%s' "$APP_STORE_CONNECT_API_KEY_P8_BASE64" | base64 --decode >"$key")
+          if ! grep -q 'BEGIN PRIVATE KEY' "$key"; then
+            echo "::error title=Bad secret::APP_STORE_CONNECT_API_KEY_P8_BASE64 does not decode to a .p8 private key."
+            exit 1
+          fi
+          echo "APP_STORE_CONNECT_API_KEY_PATH=$key" >>"$GITHUB_ENV"
+
+      - name: Build, sign, notarize and staple
+        id: release
+        env:
+          APP_STORE_CONNECT_API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+          APP_STORE_CONNECT_API_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_API_ISSUER_ID }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+        run: ./tools/release-macos.sh
+
+      - name: Publish draft GitHub Release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.release.outputs.version }}
+          DMG: ${{ steps.release.outputs.dmg }}
+          SHA256: ${{ steps.release.outputs.sha256 }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" "$DMG" "$SHA256" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" "$DMG" "$SHA256" \
+              --draft --verify-tag --generate-notes --title "Molanzi $VERSION"
+          fi
+
+      - name: Upload workflow artifact
+        if: github.ref_type != 'tag'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: Molanzi-macOS-notarized
+          path: |
+            build/release/Molanzi-*.dmg
+            build/release/Molanzi-*.dmg.sha256
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Remove signing material
+        if: always()
+        run: |
+          ./tools/import-signing-certificate.sh delete
+          rm -f "$RUNNER_TEMP"/AuthKey_*.p8

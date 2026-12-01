@@ -17,20 +17,20 @@ public struct DeviceLighting: Equatable, Sendable {
     public var mode: UInt8
     public var brightness: UInt8
     public var lights: [IndicatorLight]
-    /// 返回读回仍不一致的字段，避免把一次局部失败描述成整个设备离线。
+    /// Returns the fields whose readback still differs, so a partial failure is not reported as the whole device being offline.
     public func differingFields(from actual: DeviceLighting, ignoringKnobBrightness: Bool = false) -> [String] {
         var fields: [String] = []
-        if mode != actual.mode { fields.append("灯光模式") }
-        if brightness != actual.brightness { fields.append("全亮亮度") }
-        guard lights.count == 4, actual.lights.count == 4 else { return fields + ["灯效配置"] }
+        if mode != actual.mode { fields.append("Light Mode") }
+        if brightness != actual.brightness { fields.append("All On Brightness") }
+        guard lights.count == 4, actual.lights.count == 4 else { return fields + ["Lighting configuration"] }
         for index in 0..<4 {
-            let name = index == 3 ? "旋钮" : "键 \(index + 1)"
+            let name = index == 3 ? "Knob" : "Key \(index + 1)"
             let desired = lights[index], read = actual.lights[index]
-            if desired.type != read.type { fields.append(name + "灯光效果") }
-            if desired.workTime != read.workTime { fields.append(name + "工作时长") }
-            if desired.breatheLevel != read.breatheLevel { fields.append(name + "呼吸参数") }
-            if desired.breatheBrightness != read.breatheBrightness { fields.append(name + "呼吸亮度") }
-            if !(ignoringKnobBrightness && index == 3), desired.alwaysOnBrightness != read.alwaysOnBrightness { fields.append(name + "常亮亮度") }
+            if desired.type != read.type { fields.append("\(name) light effect") }
+            if desired.workTime != read.workTime { fields.append("\(name) duration") }
+            if desired.breatheLevel != read.breatheLevel { fields.append("\(name) breathing level") }
+            if desired.breatheBrightness != read.breatheBrightness { fields.append("\(name) breathing brightness") }
+            if !(ignoringKnobBrightness && index == 3), desired.alwaysOnBrightness != read.alwaysOnBrightness { fields.append("\(name) always-on brightness") }
         }
         return fields
     }
@@ -66,7 +66,7 @@ extension DeviceProtocol {
 
     public static func parseLighting(_ frame: [UInt8]) throws -> DeviceLighting {
         guard matchesLightingReply(frame), frame.count >= 28 else { throw DeviceProtocolError.invalidFrame }
-        // 保留未知固件字段值；只在用户修改的字段上限制写入范围。
+        // Keep unknown firmware field values; clamp only the fields the user changed.
         return DeviceLighting(mode: frame[6], brightness: frame[7], lights: (0..<4).map {
             let base = 8 + 5 * $0
             return IndicatorLight(type: frame[base], workTime: frame[base + 1], breatheLevel: frame[base + 2],
@@ -78,7 +78,7 @@ extension DeviceProtocol {
         guard desired.lights.count == 4, expected.lights.count == 4 else { throw DeviceProtocolError.invalidFrame }
         var writes: [[UInt8]] = []
         func frame(mask: UInt8, focus: Int = 0) -> [UInt8] {
-            // 每条命令携带完整四灯记录，避免固件清空未填槽；mask 只选择本次修改字段。
+            // Every command carries the full four-light record so the firmware does not clear unfilled slots; the mask selects only the changed fields.
             [1, 0x0B, 0x88, 4, mask, UInt8(focus), desired.mode, desired.brightness]
                 + desired.lights.flatMap(\.bytes)
         }
@@ -95,7 +95,7 @@ extension DeviceProtocol {
             guard old.workTime == new.workTime, old.breatheLevel == new.breatheLevel else {
                 throw DeviceProtocolError.invalidFrame
             }
-            // Studio 的灯效滑块直接传递 0...20 原始档位，不按百分比换算。
+            // Studio's lighting sliders pass the raw 0...20 level directly, not a percentage.
             if new.breatheBrightness != old.breatheBrightness {
                 guard new.breatheBrightness <= 20 else { throw DeviceProtocolError.invalidFrame }
                 writes.append(frame(mask: 0x20, focus: index))

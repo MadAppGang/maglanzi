@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 全部工作区共用的颜色、按钮与输入框，避免系统默认控件混入键帽界面。
+/// Colors, buttons and text fields shared by every workspace, so default system controls don't mix into the keycap UI.
 enum Palette {
     static let background = Color(red: 0.115, green: 0.106, blue: 0.106)
     static let surface = Color(red: 0.212, green: 0.204, blue: 0.204)

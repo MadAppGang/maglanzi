@@ -1,6 +1,6 @@
 import Foundation
 
-/// 只统计设备物理操作；轮询、心跳和主机合成按键不能延长空闲期限。
+/// Counts only physical device activity; polling, heartbeats and host-synthesized keys do not extend the idle deadline.
 struct HeartbeatIdleTimer {
     private(set) var timeout: TimeInterval?
     private var lastActivity: TimeInterval = 0
@@ -26,7 +26,7 @@ struct HeartbeatIdleTimer {
             lastActivity = now
             if event.index < 4 { held.insert(event.index) }
         } else if held.remove(event.index) != nil {
-            // 持续按住也属于操作，从松开后开始计算完整的空闲时间。
+            // Holding a key counts as activity; the full idle time starts from the release.
             lastActivity = now
         }
     }

@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import OlanziCore
+import OlanziVoice
 
 @main
 struct OlanziApp {
@@ -18,9 +19,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
     private var statusItem: NSStatusItem!
     private var window: NSWindow?
     private let popover = NSPopover()
+    private var overlay: DictationOverlay?
+    private var meetingPrompt: MeetingPrompt?
+    private var layerOverlay: LayerOverlay?
+    private let layerSounds = LayerSounds()
     private var stopping = false
-    private var menuLanguage: AppLanguage?
-    private var menuLocale: String?
+    private var menuBuilt = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
@@ -31,7 +35,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         statusItem.button?.action = #selector(togglePopover)
         popover.behavior = .transient
         popover.delegate = self
-        // 展示前后都校正位置，避免动画经过菜单栏或刘海区域。
+        // Correct the position before and after showing so the animation doesn't pass over the menu bar or notch.
         popover.animates = false
         for name in [NSWindow.didResizeNotification, NSWindow.didMoveNotification] {
             NotificationCenter.default.addObserver(self, selector: #selector(popoverWindowGeometryChanged(_:)),
@@ -42,12 +46,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
             quit: { [weak self] in self?.quitApp() }))
         model.didChange = { [weak self] in self?.updateMenu() }
         updateMenu()
+        overlay = DictationOverlay(monitor: model.monitor)
+        if !model.demo {
+            model.meetings.start(monitor: model.monitor)
+            meetingPrompt = MeetingPrompt(center: model.meetings)
+        }
+        layerOverlay = LayerOverlay(monitor: model.layers)
+        model.layers.onEnter = { [weak self] layer in
+            guard let self, !UserDefaults.standard.bool(forKey: LayerDisplay.silentKey),
+                  self.model.monitor.progress?.phase != .recording else { return }
+            self.layerSounds.play(layer)
+        }
         model.start()
         let workspaceNotifications = NSWorkspace.shared.notificationCenter
         workspaceNotifications.addObserver(self, selector: #selector(systemWillSleep(_:)),
                                            name: NSWorkspace.willSleepNotification, object: nil)
         workspaceNotifications.addObserver(self, selector: #selector(systemDidWake(_:)),
                                            name: NSWorkspace.didWakeNotification, object: nil)
+        workspaceNotifications.addObserver(self, selector: #selector(applicationActivated(_:)),
+                                           name: NSWorkspace.didActivateApplicationNotification, object: nil)
+        model.frontmostApplicationChanged(NSWorkspace.shared.frontmostApplication?.bundleIdentifier)
         let launchEvent = NSAppleEventManager.shared().currentAppleEvent
         let launchedAtLogin = launchEvent?.eventID == kAEOpenApplication &&
             launchEvent?.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem
@@ -60,34 +78,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
     private func updateMainMenu() {
         let mainMenu = NSMenu()
         let appItem = NSMenuItem(); let appMenu = NSMenu()
-        let overview = NSMenuItem(title: model.l("设备概览"), action: #selector(togglePopover), keyEquivalent: "d")
+        let about = NSMenuItem(title: "About Molanzi", action: #selector(showAbout), keyEquivalent: "")
+        about.target = self; appMenu.addItem(about); appMenu.addItem(.separator())
+        let overview = NSMenuItem(title: model.l("Device Overview"), action: #selector(togglePopover), keyEquivalent: "d")
         overview.keyEquivalentModifierMask = [.command, .shift]
         overview.target = self; appMenu.addItem(overview)
-        let settings = NSMenuItem(title: model.l("设置…"), action: #selector(showSettings), keyEquivalent: ",")
+        let settings = NSMenuItem(title: model.l("Settings…"), action: #selector(showSettings), keyEquivalent: ",")
         settings.target = self; appMenu.addItem(settings); appMenu.addItem(.separator())
-        let quit = NSMenuItem(title: model.l("退出 Olanzi"), action: #selector(quitApp), keyEquivalent: "q"); quit.target = self
+        let quit = NSMenuItem(title: model.l("Quit Molanzi"), action: #selector(quitApp), keyEquivalent: "q"); quit.target = self
         appMenu.addItem(quit); appItem.submenu = appMenu; mainMenu.addItem(appItem)
-        let editItem = NSMenuItem(title: model.l("编辑"), action: nil, keyEquivalent: ""); let editMenu = NSMenu(title: model.l("编辑"))
-        for (title, action, key) in [("撤销", Selector(("undo:")), "z"), ("剪切", #selector(NSText.cut(_:)), "x"), ("复制", #selector(NSText.copy(_:)), "c"), ("粘贴", #selector(NSText.paste(_:)), "v"), ("全选", #selector(NSText.selectAll(_:)), "a")] {
+        let editItem = NSMenuItem(title: model.l("Edit"), action: nil, keyEquivalent: ""); let editMenu = NSMenu(title: model.l("Edit"))
+        for (title, action, key) in [("Undo", Selector(("undo:")), "z"), ("Cut", #selector(NSText.cut(_:)), "x"), ("Copy", #selector(NSText.copy(_:)), "c"), ("Paste", #selector(NSText.paste(_:)), "v"), ("Select All", #selector(NSText.selectAll(_:)), "a")] {
             editMenu.addItem(withTitle: model.l(title), action: action, keyEquivalent: key)
         }
         editItem.submenu = editMenu; mainMenu.addItem(editItem); NSApp.mainMenu = mainMenu
-        let windowItem = NSMenuItem(title: model.l("窗口"), action: nil, keyEquivalent: "")
-        let windowMenu = NSMenu(title: model.l("窗口"))
-        windowMenu.addItem(withTitle: model.l("关闭窗口"), action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
-        windowMenu.addItem(withTitle: model.l("最小化"), action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        let windowItem = NSMenuItem(title: model.l("Window"), action: nil, keyEquivalent: "")
+        let windowMenu = NSMenu(title: model.l("Window"))
+        windowMenu.addItem(withTitle: model.l("Close Window"), action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        windowMenu.addItem(withTitle: model.l("Minimize"), action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
         windowItem.submenu = windowMenu; mainMenu.addItem(windowItem); NSApp.windowsMenu = windowMenu
     }
     private func updateMenu() {
         guard let model else { return }
-        if menuLanguage != model.language || menuLocale != model.localizer.locale.identifier {
-            menuLanguage = model.language
-            menuLocale = model.localizer.locale.identifier
+        if !menuBuilt {
+            menuBuilt = true
             updateMainMenu()
         }
-        window?.title = model.demo ? model.l("Olanzi · 演示") : "Olanzi"
-        statusItem.button?.toolTip = model.l("Olanzi · 后台设备服务")
-        statusItem.button?.setAccessibilityLabel(model.l("Olanzi 后台设备服务"))
+        window?.title = model.demo ? model.l("Molanzi · Demo") : "Molanzi"
+        statusItem.button?.appearsDisabled = model.device.paused
+        statusItem.button?.toolTip = model.device.paused ? "Molanzi · Paused" : model.l("Molanzi · Background Device Service")
+        statusItem.button?.setAccessibilityLabel(model.l("Molanzi Background Device Service"))
     }
     @objc private func togglePopover() {
         guard let button = statusItem.button else { return }
@@ -116,12 +136,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         let corrected = MenuBarPopoverPlacement.constrainedFrame(
             popupWindow.frame, anchor: anchor, screenFrame: screen.frame,
             visibleFrame: screen.visibleFrame, safeTop: screen.safeAreaInsets.top)
-        // setFrame 会同步发送移动通知；位置相同就不再设置，避免递归。
+        // setFrame posts the move notification synchronously; skip it when the position is unchanged to avoid recursion.
         if popupWindow.frame != corrected { popupWindow.setFrame(corrected, display: true) }
     }
     private func showHome() {
-        model.page = 0
+        model.page = 3
         showWindow()
+    }
+    @objc private func applicationActivated(_ notification: Notification) {
+        let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+        model.frontmostApplicationChanged(app?.bundleIdentifier)
+    }
+    @objc private func showAbout() {
+        NSApp.activate(ignoringOtherApps: true)
+        NSApp.orderFrontStandardAboutPanel(options: [.credits: AboutMolanzi.credits])
     }
     @objc private func showSettings() {
         model.page = 1
@@ -132,7 +160,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         if window == nil {
             let created = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 830),
                                    styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
-            created.title = model.demo ? model.l("Olanzi · 演示") : "Olanzi"
+            created.title = model.demo ? model.l("Molanzi · Demo") : "Molanzi"
             created.titlebarAppearsTransparent = true
             created.backgroundColor = NSColor(calibratedWhite: 0.115, alpha: 1)
             created.contentView = NSHostingView(rootView: ContentView(model: model))
@@ -148,8 +176,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
     }
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         guard !stopping else { return true }
-        // 红色关闭按钮与 Cmd-W 只隐藏窗口，保留草稿、菜单栏和独立设备线程。
-        // 隐藏 Dock 图标，重新打开窗口时由 showWindow 恢复。
+        // The red close button and Cmd-W only hide the window, keeping drafts, the menu bar item and the device thread.
+        // Hide the Dock icon; showWindow restores it when the window reopens.
         sender.orderOut(nil)
         NSApp.setActivationPolicy(.accessory)
         return false
@@ -159,10 +187,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
     @objc private func quitApp() { NSApp.terminate(nil) }
     @objc private func systemWillSleep(_ notification: Notification) { model.suspendForSystemSleep() }
     @objc private func systemDidWake(_ notification: Notification) { model.resumeAfterSystemWake() }
+    func applicationWillTerminate(_ notification: Notification) { LocalSpeech.shutDown() }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard !stopping else { return .terminateLater }
         stopping = true
         model.stop { DispatchQueue.main.async { NSApp.reply(toApplicationShouldTerminate: true) } }
         return .terminateLater
     }
+}
+
+/// Molanzi is built on Olanzi, and says so.
+enum AboutMolanzi {
+    static let original = URL(string: "https://github.com/MrCroxx/olanzi")!
+    static let credits: NSAttributedString = {
+        let text = NSMutableAttributedString(string: "Based on Olanzi, the original Vibe Key driver.\n",
+                                             attributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.labelColor])
+        text.append(NSAttributedString(string: original.absoluteString,
+                                       attributes: [.font: NSFont.systemFont(ofSize: 11), .link: original]))
+        let centered = NSMutableParagraphStyle()
+        centered.alignment = .center
+        text.addAttribute(.paragraphStyle, value: centered, range: NSRange(location: 0, length: text.length))
+        return text
+    }()
 }

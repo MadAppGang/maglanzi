@@ -1,18 +1,21 @@
 import Foundation
 
-/// 纯状态机的输出；键盘事件发布、权限与共享修饰键由 VendorKeyBridge 负责。
+/// Output of the pure state machine; VendorKeyBridge handles keyboard event posting, permissions and shared modifier keys.
 enum GestureTransition: Equatable {
     case begin(index: Int, entries: [KeyEntry])
     case end(index: Int)
     case execute(index: Int, action: HostAction)
+    case sessionBegin(index: Int, id: Int, plan: ActionPlan)
+    case sessionEnd(index: Int, id: Int)
 }
 
-/// 单调时间由调用者注入，不读取系统时钟、不访问设备、不发送事件。
+/// The caller injects monotonic time; this never reads the system clock, touches the device or sends events.
 struct GestureRouter {
     private enum Phase {
         case pressing(start: TimeInterval, second: Bool)
         case waiting(deadline: TimeInterval)
         case holding(Int)
+        case session(Int)
         case layer(Int)
         case burst
         case completed
@@ -30,10 +33,10 @@ struct GestureRouter {
         var remaining: Int
         var deadline: TimeInterval
     }
-    /// 每控件最多一个执行中动作和十六个待执行动作；满队列丢弃新触发。
+    /// Each control has at most one running action and sixteen pending ones; a full queue drops new triggers.
     static let maximumQueuedActions = 16
     private var configuration: HostKeymap?
-    // 每轮手势固定动作快照，层变化不改写按住、双击等待或连按队列。
+    // Each gesture snapshots its actions, so layer changes do not rewrite holds, pending double taps or the repeat queue.
     private var snapshots: [Int: ControlActionMap] = [:]
     private var layerOwners: [Int: Int] = [:]
     private var phases: [Int: Phase] = [:]
@@ -44,6 +47,35 @@ struct GestureRouter {
     private var quarantined = Set<Int>()
     private var lastTime: TimeInterval = 0
 
+    /// Controls with a dictation or an auto-repeat that the next trigger ends.
+    var toggled: Set<Int> = []
+    /// The meaning each control had at its latest press.
+    private var latest: [Int: ControlActionMap] = [:]
+
+    private struct LayerPress {
+        let start: TimeInterval
+        /// Another control used the layer while it was held.
+        var used = false
+    }
+    /// Knob ticks come in a row; the layer stays for all of them.
+    static let knobLayerSeconds: TimeInterval = 1
+    /// A layer waiting for one action.
+    private var latched: Int?
+    private var latchEnds: TimeInterval?
+    /// Layer keys held by a single press.
+    private var layerPresses: [Int: LayerPress] = [:]
+    /// The waiting layer that a control's latest press took.
+    private var taken: [Int: Int] = [:]
+
+    /// No control is held, waiting or playing keys, and no layer is in effect.
+    var isIdle: Bool {
+        physicalDown.isEmpty && phases.isEmpty && playback.isEmpty && queues.values.allSatisfy(\.isEmpty)
+            && layerOwners.isEmpty && latched == nil
+    }
+
+    /// Layers in effect right now, lowest first.
+    var activeLayers: [Int] { Set(layerOwners.values).union(latched.map { [$0] } ?? []).sorted() }
+
     mutating func configure(_ configuration: HostKeymap?) -> [GestureTransition] {
         guard self.configuration != configuration else { return [] }
         let releases = cancel()
@@ -51,7 +83,7 @@ struct GestureRouter {
         return releases
     }
 
-    /// 配置切换、撤权期间仍按住的物理键必须先松开，才接受新动作。
+    /// Physical keys still held across a configuration switch or permission loss must be released before new actions are accepted.
     mutating func cancel(quarantine: Bool = true) -> [GestureTransition] {
         let releases = playback.keys.sorted().compactMap { index in
             playback[index]?.down == true ? GestureTransition.end(index: index) : nil
@@ -59,6 +91,11 @@ struct GestureRouter {
         phases.removeAll()
         snapshots.removeAll()
         layerOwners.removeAll()
+        layerPresses.removeAll()
+        taken.removeAll()
+        latest.removeAll()
+        latched = nil
+        latchEnds = nil
         playback.removeAll()
         queues.removeAll()
         if quarantine { quarantined.formUnion(physicalDown) }
@@ -66,10 +103,11 @@ struct GestureRouter {
         return releases
     }
 
-    /// 发布失败只取消该控件的后续调度，其它控件的真实按住所有权继续保留。
+    /// A posting failure cancels only this control's pending work; other controls keep ownership of their real holds.
     mutating func cancel(index: Int) {
         finish(index)
         layerOwners.removeValue(forKey: index)
+        layerPresses.removeValue(forKey: index)
         playback.removeValue(forKey: index)
         queues.removeValue(forKey: index)
         if physicalDown.contains(index) { quarantined.insert(index) }
@@ -84,6 +122,7 @@ struct GestureRouter {
     mutating func advance(to now: TimeInterval) -> [GestureTransition] {
         let time = monotonic(now)
         guard let configuration else { return [] }
+        if let end = latchEnds, time >= end { latched = nil; latchEnds = nil }
         var transitions: [GestureTransition] = []
         for index in phases.keys.sorted() {
             guard let control = snapshots[index] else { continue }
@@ -91,12 +130,24 @@ struct GestureRouter {
             case .waiting(let deadline) where time >= deadline:
                 finish(index)
                 transitions += trigger(index: index, action: control.effectivePress,
-                                       behavior: control.pressBehavior, count: control.pressTapCount)
+                                       behavior: control.pressBehavior, count: control.pressTapCount, hooks: control.pressHooks)
             case .pressing(let start, _) where time >= start + configuration.longPressThreshold:
-                guard let action = control.effectiveLongPress else { continue }
+                guard let action = control.effectiveLongPress else {
+                    // Held past the threshold, a layer key with a double press holds its layer.
+                    if case .momentaryLayer(let target) = control.effectivePress {
+                        layerOwners[index] = target
+                        phases[index] = .layer(target)
+                    }
+                    continue
+                }
                 if case .momentaryLayer(let target) = action {
                     layerOwners[index] = target
                     phases[index] = .layer(target)
+                } else if let plan = plan(action: action, behavior: control.longPressBehavior,
+                                          count: control.longPressTapCount, hooks: control.longPressHooks, followsRelease: true) {
+                    let session = beginSession(index: index, plan: plan)
+                    phases[index] = .session(session.id)
+                    transitions.append(session.transition)
                 } else if case .keyboard(let entries) = action {
                     if control.longPressBehavior == .hold {
                         let result = enqueue(index: index, entries: entries, count: 1, hold: true)
@@ -117,7 +168,7 @@ struct GestureRouter {
             default: break
             }
         }
-        // 每次推进最多走一条连按边沿；下一期限相对实际执行时间计算，不追赶积压脉冲。
+        // Each step takes at most one repeat edge; the next deadline is relative to the actual run time, so missed pulses are not caught up.
         for index in playback.keys.sorted() {
             guard var current = playback[index], time >= current.deadline else { continue }
             if current.down {
@@ -137,7 +188,7 @@ struct GestureRouter {
                     current.deadline = .infinity
                     playback[index] = current
                 } else if current.job.count == 1 {
-                    // 排队的单次短按仍是完整的一组 down/up。
+                    // A queued single tap is still a complete down/up pair.
                     transitions.append(.end(index: index))
                     complete(current.job, index: index)
                     scheduleNext(index: index, at: time + 0.08)
@@ -153,14 +204,14 @@ struct GestureRouter {
     }
 
     mutating func receive(_ event: VendorKeyEvent, at now: TimeInterval) -> [GestureTransition] {
-        // 先处理到期动作：恰好在双击截止时的 down 属于下一轮，不能依赖回调顺序。
+        // Handle due actions first: a down exactly at the double-tap deadline belongs to the next gesture, regardless of callback order.
         var transitions = advance(to: now)
         let time = lastTime
         guard let configuration, (0..<6).contains(event.index) else { return transitions }
         if event.index >= 4 {
-            if event.pressed, let control = selectedControl(index: event.index) {
+            if event.pressed, let control = pressedControl(index: event.index) {
                 transitions += trigger(index: event.index, action: control.effectivePress,
-                                       behavior: control.pressBehavior, count: control.pressTapCount)
+                                       behavior: control.pressBehavior, count: control.pressTapCount, hooks: control.pressHooks)
             }
             return transitions
         }
@@ -168,7 +219,7 @@ struct GestureRouter {
             guard physicalDown.insert(event.index).inserted else { return transitions }
             guard !quarantined.contains(event.index) else { return transitions }
             if case .burst = phases[event.index] {
-                // 长按连按不能被重按开启第二轮；切层仍跟随新的物理按住状态。
+                // A re-press cannot start a second hold-repeat; layer switches still follow the new physical hold.
                 if case .momentaryLayer(let target) = snapshots[event.index]?.effectivePress {
                     layerOwners[event.index] = target
                 }
@@ -178,23 +229,30 @@ struct GestureRouter {
             if case .waiting = phases[event.index], let snapshot = snapshots[event.index] {
                 control = snapshot
             } else {
-                guard let selected = selectedControl(index: event.index) else { return transitions }
+                guard let selected = pressedControl(index: event.index) else { return transitions }
                 control = selected
                 snapshots[event.index] = selected
             }
-            if case .momentaryLayer(let target) = control.effectivePress {
+            if case .momentaryLayer(let target) = control.effectivePress, control.effectiveDoublePress == nil {
                 layerOwners[event.index] = target
+                layerPresses[event.index] = LayerPress(start: time)
                 phases[event.index] = control.effectiveLongPress == nil
                     ? .layer(target) : .pressing(start: time, second: false)
             } else if control.effectiveDoublePress == nil && control.effectiveLongPress == nil {
-                if case .keyboard(let entries) = control.effectivePress, control.pressBehavior == .hold {
+                if let plan = plan(action: control.effectivePress, behavior: control.pressBehavior,
+                                   count: control.pressTapCount, hooks: control.pressHooks,
+                                   followsRelease: !control.effectivePress.isDictation && control.pressBehavior != .repeatWhileHeld) {
+                    let session = beginSession(index: event.index, plan: plan)
+                    phases[event.index] = .session(session.id)
+                    transitions.append(session.transition)
+                } else if case .keyboard(let entries) = control.effectivePress, control.pressBehavior == .hold {
                     let result = enqueue(index: event.index, entries: entries, count: 1, hold: true)
                     phases[event.index] = result.id.map(Phase.holding) ?? .completed
                     transitions += result.transitions
                 } else {
                     phases[event.index] = .completed
                     transitions += trigger(index: event.index, action: control.effectivePress,
-                                           behavior: control.pressBehavior, count: control.pressTapCount)
+                                           behavior: control.pressBehavior, count: control.pressTapCount, hooks: control.pressHooks)
                 }
             } else {
                 let second: Bool
@@ -204,11 +262,20 @@ struct GestureRouter {
         } else {
             let wasDown = physicalDown.remove(event.index) != nil
             layerOwners.removeValue(forKey: event.index)
+            let layerPress = layerPresses.removeValue(forKey: event.index)
             if quarantined.remove(event.index) != nil { return transitions }
             guard wasDown, let control = snapshots[event.index] else { return transitions }
             switch phases[event.index] {
-            case .layer, .completed:
+            case .layer(let target):
                 finish(event.index)
+                if let layerPress, !layerPress.used, time < layerPress.start + configuration.longPressThreshold {
+                    latch(target, index: event.index)
+                }
+            case .completed:
+                finish(event.index)
+            case .session(let id):
+                finish(event.index)
+                transitions.append(.sessionEnd(index: event.index, id: id))
             case .holding(let id):
                 finish(event.index)
                 transitions += releaseHold(index: event.index, id: id)
@@ -216,13 +283,15 @@ struct GestureRouter {
                 if second, let action = control.effectiveDoublePress {
                     finish(event.index)
                     transitions += trigger(index: event.index, action: action,
-                                           behavior: control.doublePressBehavior, count: control.doublePressTapCount)
+                                           behavior: control.doublePressBehavior, count: control.doublePressTapCount, hooks: control.doublePressHooks)
                 } else if control.effectiveDoublePress != nil {
                     phases[event.index] = .waiting(deadline: time + configuration.doublePressWindow)
+                } else if layerPress?.used == true {
+                    finish(event.index)
                 } else {
                     finish(event.index)
                     transitions += trigger(index: event.index, action: control.effectivePress,
-                                           behavior: control.pressBehavior, count: control.pressTapCount)
+                                           behavior: control.pressBehavior, count: control.pressTapCount, hooks: control.pressHooks)
                 }
             default: break
             }
@@ -231,11 +300,36 @@ struct GestureRouter {
     }
 
     private mutating func trigger(index: Int, action: HostAction,
-                                  behavior: LongPressBehavior, count: Int) -> [GestureTransition] {
-        if case .momentaryLayer = action { return [] }
+                                  behavior: LongPressBehavior, count: Int, hooks: GestureHooks?) -> [GestureTransition] {
+        if case .momentaryLayer(let target) = action {
+            latch(target, index: index)
+            return []
+        }
+        if let plan = plan(action: action, behavior: behavior, count: count, hooks: hooks, followsRelease: false) {
+            return [beginSession(index: index, plan: plan).transition]
+        }
         guard case .keyboard(let entries) = action else { return [.execute(index: index, action: action)] }
-        // 已松开的单/双击和旋转无法持续保持；旧 hold 设置继续解释为一次短按。
+        // Released single/double taps and turns cannot be held; an old hold setting still means one short press.
         return enqueue(index: index, entries: entries, count: behavior == .burst ? count : 1).transitions
+    }
+
+    /// The layer waits for one action; repeating the same switch takes it back.
+    private mutating func latch(_ target: Int, index: Int) {
+        latched = taken.removeValue(forKey: index) == target ? nil : target
+        latchEnds = nil
+    }
+
+    /// Only gestures that need extra actions, continuous repeat or async work enter a session; plain keys keep the existing path.
+    private func plan(action: HostAction, behavior: LongPressBehavior, count: Int,
+                      hooks: GestureHooks?, followsRelease: Bool) -> ActionPlan? {
+        let hooks = hooks?.isEmpty == false ? hooks : nil
+        guard hooks != nil || action.needsSession || behavior == .repeatWhileHeld else { return nil }
+        return ActionPlan(action: action, hooks: hooks, behavior: behavior, count: count, followsRelease: followsRelease)
+    }
+
+    private mutating func beginSession(index: Int, plan: ActionPlan) -> (id: Int, transition: GestureTransition) {
+        nextJobID &+= 1
+        return (nextJobID, .sessionBegin(index: index, id: nextJobID, plan: plan))
     }
 
     private mutating func enqueue(index: Int, entries: [KeyEntry], count: Int, hold: Bool = false,
@@ -256,7 +350,7 @@ struct GestureRouter {
     }
 
     private mutating func releaseHold(index: Int, id: Int) -> [GestureTransition] {
-        // 排队期间已经松开的 hold 不再启动，不能释放其它动作持有的同一控件。
+        // A hold released while queued does not start, and must not release the same control held by another action.
         if let current = playback[index], current.job.id == id {
             scheduleNext(index: index, at: lastTime + 0.08)
             return current.down ? [.end(index: index)] : []
@@ -286,13 +380,32 @@ struct GestureRouter {
         snapshots.removeValue(forKey: index)
     }
 
+    /// A layer change meanwhile must not turn the stopping press into another action.
+    private mutating func pressedControl(index: Int) -> ControlActionMap? {
+        if toggled.contains(index), let control = latest[index] { return control }
+        latest[index] = selectedControl(index: index)
+        for other in layerPresses.keys where other != index { layerPresses[other]?.used = true }
+        taken[index] = index < 4 ? latched : nil
+        if index < 4 { latched = nil; latchEnds = nil }
+        else if latched != nil { latchEnds = lastTime + Self.knobLayerSeconds }
+        return latest[index]
+    }
+
     private func selectedControl(index: Int) -> ControlActionMap? {
         guard let configuration else { return nil }
-        guard var resolved = configuration.resolvedControl(index: index, activeLayers: Array(layerOwners.values)) else { return nil }
+        guard var resolved = configuration.resolvedControl(index: index, activeLayers: activeLayers) else { return nil }
         resolved.pressAction = configuration.resolve(resolved.effectivePress) ?? resolved.effectivePress
         resolved.doublePressAction = configuration.resolve(resolved.effectiveDoublePress) ?? resolved.effectiveDoublePress
         resolved.longPressAction = configuration.resolve(resolved.effectiveLongPress) ?? resolved.effectiveLongPress
+        resolved.pressHooks = resolveHooks(resolved.pressHooks, in: configuration)
+        resolved.doublePressHooks = resolveHooks(resolved.doublePressHooks, in: configuration)
+        resolved.longPressHooks = resolveHooks(resolved.longPressHooks, in: configuration)
         return resolved
+    }
+
+    private func resolveHooks(_ hooks: GestureHooks?, in configuration: HostKeymap) -> GestureHooks? {
+        hooks.map { GestureHooks(pre: configuration.resolve($0.pre) ?? $0.pre, post: configuration.resolve($0.post) ?? $0.post,
+                                 preTapCount: $0.preTapCount, postTapCount: $0.postTapCount) }
     }
 
     private mutating func monotonic(_ now: TimeInterval) -> TimeInterval {

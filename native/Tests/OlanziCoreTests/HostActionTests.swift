@@ -39,7 +39,7 @@ final class HostActionTests: XCTestCase {
     }
 
     func testApplicationAndMacroGesturesExecuteOnceIncludingBurstLongPress() {
-        for behavior in LongPressBehavior.allCases {
+        for behavior in [LongPressBehavior.hold, .tap, .burst] {
             var map = HostKeymap.defaultKeymap
             map.controls[0].pressAction = .application(target)
             map.controls[1].longPressAction = .macro([.keyboard(key)])
@@ -253,7 +253,7 @@ final class HostActionTests: XCTestCase {
         bridge.pump()
         XCTAssertTrue(bridge.status.active)
         XCTAssertFalse(events.contains { $0.0 == 0x05 })
-        // 重试成功后新宏仍能发键，不能被遗留的宏所有权吞掉。
+        // After a successful retry the new macro can still send keys; leftover macro ownership must not swallow them.
         bridge.receive(.init(index: 0, pressed: false))
         bridge.receive(.init(index: 0, pressed: true))
         XCTAssertEqual(events.filter { $0.0 == 0x04 && $0.1 }.count, 2)
@@ -292,7 +292,7 @@ final class HostActionTests: XCTestCase {
         try pump(0.1)
         try pump(0.15)
         XCTAssertEqual(events, ["launch Editor", "down 4 Editor", "up", "launch Viewer"])
-        // 第二次启动期间前台可以暂时为空，不能仍要求第一个应用处于前台。
+        // During the second launch the frontmost app may briefly be empty; the first app must no longer be required to be frontmost.
         frontmost = nil
         try pump(0.2)
         secondActivation.complete(true)
@@ -347,7 +347,7 @@ final class HostActionTests: XCTestCase {
         XCTAssertThrowsError(try pump(0.3)) {
             XCTAssertEqual($0 as? HostActionError, .activationFailed)
         }
-        // 即使应用后来进入前台，也不能恢复已经失败的后续步骤。
+        // Even if the app later comes to the front, steps that already failed must not resume.
         frontmost = second
         try pump(1)
         try pump(10)
@@ -355,4 +355,16 @@ final class HostActionTests: XCTestCase {
         XCTAssertEqual(releases, 1)
     }
 
+}
+
+final class DictationPresetListTests: XCTestCase {
+    func testAssignedDictationsComeBeforeTheLibrary() {
+        let assigned = DictationPreset(speechProvider: .local, speechModel: "cohere-transcribe-q8", textProvider: nil)
+        let stored = DictationPreset(speechProvider: .openAI, speechModel: "gpt-transcribe", textProvider: nil)
+        let entry = NamedHostAction(name: "Cloud", slot: 1, action: .dictation(stored))
+        var keymap = HostKeymap.defaultKeymap
+        keymap.actionLibrary = [entry]
+        keymap.controls[2].pressAction = .dictation(assigned)
+        XCTAssertEqual(keymap.dictationPresets, [assigned, stored])
+    }
 }

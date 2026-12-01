@@ -49,12 +49,22 @@ public struct DeviceSnapshot: Equatable, Sendable {
     public var hostKeymap: HostKeymap? = nil
     public var hostConfigurationMissing = false
     public var hostSaveResult: HostSaveResult? = nil
+    public var appProfiles: [AppProfile] = []
+    /// The controls do nothing while paused.
+    public var paused = false
+    public var appProfilesError: String? = nil
+    /// The bundle identifier of the app in front.
+    public var frontmostApplication: String? = nil
+    /// nil while the default actions apply.
+    public var activeAppProfile: UUID? = nil
+    /// The actions for the app in front.
+    public var activeKeymap: HostKeymap? { appProfiles.first { $0.id == activeAppProfile }?.keymap ?? hostKeymap }
     public var heartbeatPausedForInactivity = false
     public var controlHandoffFailed = false
     public var heartbeatEnabled = false
     public var lastHeartbeat: Date? = nil
     public var lastRead: Date? = nil
-    /// 始终保留原始 GET，不用命令确认值伪造设备回读。
+    /// Always keeps the raw GET; never fakes a device readback from a command acknowledgement.
     public var lighting: DeviceLighting? = nil
     public var lightingKnobBrightnessConfirmation: UInt8? = nil
     public var effectiveLighting: DeviceLighting? {

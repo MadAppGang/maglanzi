@@ -153,7 +153,8 @@ final class PerGestureRepeatTests: XCTestCase {
         for index in [0, 1] {
             let selected = output.filter { transition in
                 switch transition {
-                case .begin(let owner, _), .end(let owner), .execute(let owner, _): return owner == index
+                case .begin(let owner, _), .end(let owner), .execute(let owner, _),
+                     .sessionBegin(let owner, _, _), .sessionEnd(let owner, _): return owner == index
                 }
             }
             XCTAssertEqual(selected, pairs(index == 0 ? primary : double, count: index + 2, index: index))
@@ -295,7 +296,7 @@ final class PerGestureRepeatTests: XCTestCase {
         XCTAssertEqual(router.receive(up(), at: 22), [.end(index: 0)])
     }
 
-    func testTransparencyValidationRejectsBaseFlagsAndCrossLayerMomentaryDoubleConflict() throws {
+    func testTransparencyValidationRejectsBaseFlagsAndAllowsLayerWithDouble() throws {
         var configuration = map()
         configuration.controls[0].inheritedGestures = [.press]
         XCTAssertThrowsError(try configuration.validate()) {
@@ -307,9 +308,7 @@ final class PerGestureRepeatTests: XCTestCase {
             HostLayer(id: 2, controls: [ControlActionMap(index: 0, press: primary, doublePress: double,
                                                        inheritedGestures: [.press])])
         ]
-        XCTAssertThrowsError(try configuration.validate()) {
-            XCTAssertEqual($0 as? HostKeymapError, .invalidLayerAction)
-        }
+        XCTAssertNoThrow(try configuration.validate())
         configuration.layers[1].controls[0].inheritedGestures = []
         XCTAssertNoThrow(try configuration.validate())
     }

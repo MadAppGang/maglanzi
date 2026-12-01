@@ -1,4 +1,4 @@
-"""后台管理验证：身份核验、端口保护、就绪握手与私有文件。"""
+"""Background service tests: identity checks, port protection, readiness handshake and private files."""
 import contextlib
 import io
 import json
@@ -55,7 +55,7 @@ class DaemonTests(unittest.TestCase):
         self.save()
         self.manager.metadata_path.write_text('{"pid": 12345}')
         with patch("olanzi_daemon.os.kill") as kill:
-            with self.assertRaisesRegex(RuntimeError, "无效"):
+            with self.assertRaisesRegex(RuntimeError, "invalid"):
                 self.manager.stop()
             kill.assert_not_called()
 
@@ -65,7 +65,7 @@ class DaemonTests(unittest.TestCase):
             self.assertEqual(self.manager.start(), 1)
             popen.assert_not_called()
             kill.assert_not_called()
-        self.assertIn("端口 8765 已被占用", self.output.getvalue())
+        self.assertIn("Port 8765 is already in use", self.output.getvalue())
 
     def test_start_is_idempotent(self):
         self.save()
@@ -123,7 +123,7 @@ class DaemonTests(unittest.TestCase):
         child = Mock(pid=12345)
         child.poll.return_value = None
         with patch.object(self.manager, "_port_available", return_value=True), \
-                patch.object(self.manager, "_save", side_effect=OSError("磁盘不可写")), \
+                patch.object(self.manager, "_save", side_effect=OSError("disk not writable")), \
                 patch("olanzi_daemon.subprocess.Popen", return_value=child):
             with self.assertRaises(OSError):
                 self.manager.start()

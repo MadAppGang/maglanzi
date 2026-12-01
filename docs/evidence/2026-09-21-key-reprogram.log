@@ -1,9 +1,5 @@
-# ⚠️ 本日志已脱敏 / This log has been redacted
+# ⚠️ This log has been redacted
 #
-# 为保护设备唯一标识，以下字节被替换为 xx（字节数与偏移保持不变）：
-#   · flashId 后 9 字节（前 7 字节 `AP53002` 是共用型号前缀，保留）
-#   · deviceSn 全部 17 字节（分两包传输）
-# 其余内容（时序、帧、键码、十六进制布局）与原始记录完全一致。
 #
 # To protect the device's unique identifiers, the following bytes were replaced with `xx`
 # (byte count and offsets unchanged):
@@ -11,539 +7,543 @@
 #   · all 17 bytes of deviceSn (sent in two packets)
 # Everything else (timing, frames, key codes, hex layout) is identical to the original recording.
 #
+# The program output was originally printed in Chinese. It has been translated to the
+# English that vibekey.py prints today; timestamps, frames, hex and masking are unchanged.
+#
+#
 
 ===== 2026-09-21T13:33:27 =====
 ════════════════════════════════════════════════════════════════
-   Vibe Key 终端监控    Ctrl-C 退出
+   Vibe Key terminal monitor  Ctrl-C to quit
 ════════════════════════════════════════════════════════════════
-   TEA/ECB 解密已启用 · 不依赖 Ulanzi Studio
-   注意：按键会注入当前焦点窗口，建议保持本终端在前台
+   TEA/ECB decryption enabled · no Ulanzi Studio required
+   Note: key presses are injected into the focused window; keep this terminal in front
 
-13:33:27.702 ● 已连接 AU05  厂商通道  usagePage=0xFFFC usage=0x0001
-13:33:27.720 ● 已连接 AU05  键盘/多媒体  usagePage=0x000C usage=0x0001
+13:33:27.702 ● connected AU05  vendor channel  usagePage=0xFFFC usage=0x0001
+13:33:27.720 ● connected AU05  keyboard/media  usagePage=0x000C usage=0x0001
 
-   开始监听，请操作 Vibe Key…
+   Listening. Use the Vibe Key…
 
 
 ────────────────────────────────────────────────────────────────
-  本次会话统计
+  Session statistics
 ────────────────────────────────────────────────────────────────
-  （保活往返）                             1
-  时长                                 2.1s
+  (keepalive round trips)            1
+  duration                           2.1s
 
-   事件已写入 /tmp/vibekey-events.log
+   Events written to /tmp/vibekey-events.log
 
 ===== 2026-09-21T13:33:54 =====
 ════════════════════════════════════════════════════════════════
-   Vibe Key 终端监控    Ctrl-C 退出
+   Vibe Key terminal monitor  Ctrl-C to quit
 ════════════════════════════════════════════════════════════════
-   TEA/ECB 解密已启用 · 不依赖 Ulanzi Studio
-   注意：按键会注入当前焦点窗口，建议保持本终端在前台
+   TEA/ECB decryption enabled · no Ulanzi Studio required
+   Note: key presses are injected into the focused window; keep this terminal in front
 
-13:33:54.746 ● 已连接 AU05  厂商通道  usagePage=0xFFFC usage=0x0001
-13:33:54.756 ● 跳过   AU05  键盘/多媒体  被占用 0xE00002E2
+13:33:54.746 ● connected AU05  vendor channel  usagePage=0xFFFC usage=0x0001
+13:33:54.756 ● skipped  AU05  keyboard/media  busy 0xE00002E2
 
-   开始监听，请操作 Vibe Key…
+   Listening. Use the Vibe Key…
 
 
-  主动查询设备状态（只读）
+  Querying device state (read-only)
 
-  → 查询 设备在线状态           06 03 0a 01
-13:33:54.762 厂商 ← 读 设备在线状态  01         cmd=0x06 flags=0 len=63
-  → 查询 设备 flashId       01 04 0b 01
-13:33:55.212 厂商 ← 读 设备 flashId  41 50 35 33 30 30 32 xx xx xx xx xx xx xx xx xx cmd=0x01 flags=4 len=63
-  → 查询 设备 SN            01 01 0b 01
-13:33:55.649 厂商 ← 读 设备 SN  0a 00 xx xx xx xx xx xx xx xx xx xx cmd=0x01 flags=4 len=63
-13:33:55.655 厂商 ← 读 设备 SN  0a 00 xx xx xx xx xx xx xx xx xx xx cmd=0x01 flags=4 len=63
-13:33:55.658 厂商 ← 读 设备 SN  07 01 xx xx xx xx xx xx xx cmd=0x01 flags=4 len=63
-13:33:55.664 厂商 ← 读 设备 SN  07 01 xx xx xx xx xx xx xx cmd=0x01 flags=4 len=63
-13:33:55.668 厂商 ← 读 设备 SN  07 01 xx xx xx xx xx xx xx cmd=0x01 flags=4 len=63
-  → 查询 固件版本             01 04 04 01
-13:33:56.082 厂商 ← 读 固件版本  41 00 00 28 28 01 04 04 02 26 08 13 20 30 cmd=0x01 flags=4 len=63
-  → 查询 硬件版本             01 01 41 01
-13:33:56.519 厂商 ← 读 硬件版本  全 0（未配置）     cmd=0x01 flags=4 len=63
-  → 查询 dongle 版本        06 02 03 01
-13:33:56.933 厂商 ← 读 dongle 版本  41 00 00 16 28 00 04 04 02 26 08 13 20 30 cmd=0x06 flags=0 len=63
-  → 查询 电量               01 01 02 01
-13:33:57.378 厂商 ← 读 电量  dd 0d 1e 00 f1 01 cmd=0x01 flags=4 len=63
-  → 查询 亮度               01 06 20 01
-13:33:57.809 厂商 ← 读 亮度  全 0（未配置）       cmd=0x01 flags=4 len=63
-  → 查询 Hooks 模式         01 0b 89 01
-  → 查询 指示灯参数            01 0b 88 01
-13:33:58.685 厂商 ← 读 指示灯参数  [00 00 02 07 02 0a 02 07 02 02 0a 02 07 02 02 0a] cmd=0x01 flags=4 len=63
-  → 查询 全部按键功能           01 06 31 01
-13:33:59.109 厂商 ← 读 全部按键功能  全 0（未配置）   cmd=0x01 flags=4 len=63
-  → 查询 按键功能支持           01 06 38 01
-13:33:59.543 厂商 ← 读 按键功能支持  全 0（未配置）   cmd=0x01 flags=4 len=63
-  → 查询 AI 按钮功能          01 06 21 01
-13:33:59.985 厂商 ← 读 AI 按钮功能  全 0（未配置）  cmd=0x01 flags=4 len=63
-  → 查询 麦克风开关            01 01 2a 01
-13:34:00.421 厂商 ← 读 麦克风开关  全 0（未配置）    cmd=0x01 flags=4 len=63
-  → 查询 麦克风降噪等级          01 01 90 01
-13:34:00.852 厂商 ← 读 麦克风降噪等级  低=0 高=100  低=0 高=100  (双麦) cmd=0x01 flags=4 len=63
-  → 查询 马达强度             01 06 40 01
-13:34:01.288 厂商 ← 读 马达强度  全 0（未配置）     cmd=0x01 flags=4 len=63
-  → 查询 旋钮开关             01 01 34 01
-13:34:01.725 厂商 ← 读 旋钮开关  全 0（未配置）     cmd=0x01 flags=4 len=63
-13:34:09.555 厂商 → 通知/心跳 ctr=2135102066141 cmd=0x0B flags=0 len=63
+  → query device online state  06 03 0a 01
+13:33:54.762 vendor ← read device online state  01  cmd=0x06 flags=0 len=63
+  → query device flashId  01 04 0b 01
+13:33:55.212 vendor ← read device flashId  41 50 35 33 30 30 32 xx xx xx xx xx xx xx xx xx cmd=0x01 flags=4 len=63
+  → query device SN     01 01 0b 01
+13:33:55.649 vendor ← read device SN  0a 00 xx xx xx xx xx xx xx xx xx xx cmd=0x01 flags=4 len=63
+13:33:55.655 vendor ← read device SN  0a 00 xx xx xx xx xx xx xx xx xx xx cmd=0x01 flags=4 len=63
+13:33:55.658 vendor ← read device SN  07 01 xx xx xx xx xx xx xx cmd=0x01 flags=4 len=63
+13:33:55.664 vendor ← read device SN  07 01 xx xx xx xx xx xx xx cmd=0x01 flags=4 len=63
+13:33:55.668 vendor ← read device SN  07 01 xx xx xx xx xx xx xx cmd=0x01 flags=4 len=63
+  → query firmware version  01 04 04 01
+13:33:56.082 vendor ← read firmware version  41 00 00 28 28 01 04 04 02 26 08 13 20 30 cmd=0x01 flags=4 len=63
+  → query hardware version  01 01 41 01
+13:33:56.519 vendor ← read hardware version  all 0 (unset)  cmd=0x01 flags=4 len=63
+  → query dongle version  06 02 03 01
+13:33:56.933 vendor ← read dongle version  41 00 00 16 28 00 04 04 02 26 08 13 20 30 cmd=0x06 flags=0 len=63
+  → query battery       01 01 02 01
+13:33:57.378 vendor ← read battery  dd 0d 1e 00 f1 01 cmd=0x01 flags=4 len=63
+  → query brightness    01 06 20 01
+13:33:57.809 vendor ← read brightness  all 0 (unset)  cmd=0x01 flags=4 len=63
+  → query Hooks mode    01 0b 89 01
+  → query indicator light parameters  01 0b 88 01
+13:33:58.685 vendor ← read indicator light parameters  [00 00 02 07 02 0a 02 07 02 02 0a 02 07 02 02 0a] cmd=0x01 flags=4 len=63
+  → query all key functions  01 06 31 01
+13:33:59.109 vendor ← read all key functions  all 0 (unset)  cmd=0x01 flags=4 len=63
+  → query key function support  01 06 38 01
+13:33:59.543 vendor ← read key function support  all 0 (unset)  cmd=0x01 flags=4 len=63
+  → query AI button function  01 06 21 01
+13:33:59.985 vendor ← read AI button function  all 0 (unset)  cmd=0x01 flags=4 len=63
+  → query mic switch    01 01 2a 01
+13:34:00.421 vendor ← read mic switch  all 0 (unset)  cmd=0x01 flags=4 len=63
+  → query mic noise reduction level  01 01 90 01
+13:34:00.852 vendor ← read mic noise reduction level  low=0 high=100  low=0 high=100  (dual mic) cmd=0x01 flags=4 len=63
+  → query motor strength  01 06 40 01
+13:34:01.288 vendor ← read motor strength  all 0 (unset)  cmd=0x01 flags=4 len=63
+  → query knob switch   01 01 34 01
+13:34:01.725 vendor ← read knob switch  all 0 (unset)  cmd=0x01 flags=4 len=63
+13:34:09.555 vendor → notice/heartbeat ctr=2135102066141 cmd=0x0B flags=0 len=63
 
 ────────────────────────────────────────────────────────────────
-  本次会话统计
+  Session statistics
 ────────────────────────────────────────────────────────────────
-  （保活往返）                             12
-  厂商 ← 读 设备 SN  07 01 xx xx xx xx xx xx xx 3
-  厂商 ← 读 设备 SN  0a 00 xx xx xx xx xx xx xx xx xx xx 2
-  厂商 ← 读 设备在线状态  01                  1
-  厂商 ← 读 设备 flashId  41 50 35 33 30 30 32 xx xx xx xx xx xx xx xx xx 1
-  厂商 ← 读 固件版本  41 00 00 28 28 01 04 04 02 26 08 13 20 30 1
-  厂商 ← 读 硬件版本  全 0（未配置）              1
-  厂商 ← 读 dongle 版本  41 00 00 16 28 00 04 04 02 26 08 13 20 30 1
-  厂商 ← 读 电量  dd 0d 1e 00 f1 01       1
-  厂商 ← 读 亮度  全 0（未配置）                1
-  厂商 ← 读 指示灯参数  [00 00 02 07 02 0a 02 07 02 02 0a 02 07 02 02 0a] 1
-  厂商 ← 读 全部按键功能  全 0（未配置）            1
-  厂商 ← 读 按键功能支持  全 0（未配置）            1
-  厂商 ← 读 AI 按钮功能  全 0（未配置）           1
-  厂商 ← 读 麦克风开关  全 0（未配置）             1
-  厂商 ← 读 麦克风降噪等级  低=0 高=100  低=0 高=100  (双麦) 1
-  厂商 ← 读 马达强度  全 0（未配置）              1
-  厂商 ← 读 旋钮开关  全 0（未配置）              1
-  厂商 → 通知/心跳 ctr=2135102066141       1
-  时长                                 31.6s
+  (keepalive round trips)            12
+  vendor ← read device SN  07 01 xx xx xx xx xx xx xx 3
+  vendor ← read device SN  0a 00 xx xx xx xx xx xx xx xx xx xx 2
+  vendor ← read device online state  01  1
+  vendor ← read device flashId  41 50 35 33 30 30 32 xx xx xx xx xx xx xx xx xx 1
+  vendor ← read firmware version  41 00 00 28 28 01 04 04 02 26 08 13 20 30 1
+  vendor ← read hardware version  all 0 (unset)  1
+  vendor ← read dongle version  41 00 00 16 28 00 04 04 02 26 08 13 20 30 1
+  vendor ← read battery  dd 0d 1e 00 f1 01  1
+  vendor ← read brightness  all 0 (unset)  1
+  vendor ← read indicator light parameters  [00 00 02 07 02 0a 02 07 02 02 0a 02 07 02 02 0a] 1
+  vendor ← read all key functions  all 0 (unset)  1
+  vendor ← read key function support  all 0 (unset)  1
+  vendor ← read AI button function  all 0 (unset)  1
+  vendor ← read mic switch  all 0 (unset)  1
+  vendor ← read mic noise reduction level  low=0 high=100  low=0 high=100  (dual mic) 1
+  vendor ← read motor strength  all 0 (unset)  1
+  vendor ← read knob switch  all 0 (unset)  1
+  vendor → notice/heartbeat ctr=2135102066141  1
+  duration                           31.6s
 
-   事件已写入 /tmp/vibekey-events.log
+   Events written to /tmp/vibekey-events.log
 
 ===== 2026-09-21T13:35:05 =====
 ════════════════════════════════════════════════════════════════
-   Vibe Key 终端监控    Ctrl-C 退出
+   Vibe Key terminal monitor  Ctrl-C to quit
 ════════════════════════════════════════════════════════════════
-   TEA/ECB 解密已启用 · 不依赖 Ulanzi Studio
-   注意：按键会注入当前焦点窗口，建议保持本终端在前台
+   TEA/ECB decryption enabled · no Ulanzi Studio required
+   Note: key presses are injected into the focused window; keep this terminal in front
 
-13:35:05.157 ● 已连接 AU05  厂商通道  usagePage=0xFFFC usage=0x0001
-13:35:05.178 ● 已连接 AU05  输入接口  usagePage=0x000C usage=0x0001
+13:35:05.157 ● connected AU05  vendor channel  usagePage=0xFFFC usage=0x0001
+13:35:05.178 ● connected AU05  input interface  usagePage=0x000C usage=0x0001
 
-   开始监听，请操作 Vibe Key…
+   Listening. Use the Vibe Key…
 
 
 ────────────────────────────────────────────────────────────────
-  本次会话统计
+  Session statistics
 ────────────────────────────────────────────────────────────────
-  （没有捕获到任何事件）
-  时长                                 3.1s
+  (no events captured)
+  duration                           3.1s
 
-   事件已写入 /tmp/vibekey-events.log
+   Events written to /tmp/vibekey-events.log
 
 ===== 2026-09-21T13:35:13 =====
 ════════════════════════════════════════════════════════════════
-   Vibe Key 终端监控    Ctrl-C 退出
+   Vibe Key terminal monitor  Ctrl-C to quit
 ════════════════════════════════════════════════════════════════
-   TEA/ECB 解密已启用 · 不依赖 Ulanzi Studio
-   注意：按键会注入当前焦点窗口，建议保持本终端在前台
+   TEA/ECB decryption enabled · no Ulanzi Studio required
+   Note: key presses are injected into the focused window; keep this terminal in front
 
-13:35:13.077 ● 已连接 AU05  厂商通道  usagePage=0xFFFC usage=0x0001
-13:35:13.097 ● 已连接 AU05  输入接口  usagePage=0x000C usage=0x0001
+13:35:13.077 ● connected AU05  vendor channel  usagePage=0xFFFC usage=0x0001
+13:35:13.097 ● connected AU05  input interface  usagePage=0x000C usage=0x0001
 
-   开始监听，请操作 Vibe Key…
+   Listening. Use the Vibe Key…
 
 
 ===== 2026-09-21T13:35:15 =====
 ════════════════════════════════════════════════════════════════
-   Vibe Key 终端监控    Ctrl-C 退出
+   Vibe Key terminal monitor  Ctrl-C to quit
 ════════════════════════════════════════════════════════════════
-   TEA/ECB 解密已启用 · 不依赖 Ulanzi Studio
-   注意：按键会注入当前焦点窗口，建议保持本终端在前台
+   TEA/ECB decryption enabled · no Ulanzi Studio required
+   Note: key presses are injected into the focused window; keep this terminal in front
 
-13:35:15.093 ● 已连接 AU05  厂商通道  usagePage=0xFFFC usage=0x0001
-13:35:15.108 ● 已连接 AU05  输入接口  usagePage=0x000C usage=0x0001
+13:35:15.093 ● connected AU05  vendor channel  usagePage=0xFFFC usage=0x0001
+13:35:15.108 ● connected AU05  input interface  usagePage=0x000C usage=0x0001
 
-   开始监听，请操作 Vibe Key…
+   Listening. Use the Vibe Key…
 
-
-────────────────────────────────────────────────────────────────
-  本次会话统计
-────────────────────────────────────────────────────────────────
-  （没有捕获到任何事件）
-  时长                                 4.1s
-
-   事件已写入 /tmp/vibekey-events.log
 
 ────────────────────────────────────────────────────────────────
-  本次会话统计
+  Session statistics
 ────────────────────────────────────────────────────────────────
-  （没有捕获到任何事件）
-  时长                                 8.1s
+  (no events captured)
+  duration                           4.1s
 
-   事件已写入 /tmp/vibekey-events.log
+   Events written to /tmp/vibekey-events.log
+
+────────────────────────────────────────────────────────────────
+  Session statistics
+────────────────────────────────────────────────────────────────
+  (no events captured)
+  duration                           8.1s
+
+   Events written to /tmp/vibekey-events.log
 
 ===== 2026-09-21T13:36:18 =====
 ════════════════════════════════════════════════════════════════
-   Vibe Key 终端监控    Ctrl-C 退出
+   Vibe Key terminal monitor  Ctrl-C to quit
 ════════════════════════════════════════════════════════════════
-   TEA/ECB 解密已启用 · 不依赖 Ulanzi Studio
-   注意：按键会注入当前焦点窗口，建议保持本终端在前台
+   TEA/ECB decryption enabled · no Ulanzi Studio required
+   Note: key presses are injected into the focused window; keep this terminal in front
 
-13:36:18.678 ● 已连接 AU05  厂商通道  usagePage=0xFFFC usage=0x0001
-13:36:18.724 ● 已连接 AU05  输入接口  usagePage=0x000C usage=0x0001
+13:36:18.678 ● connected AU05  vendor channel  usagePage=0xFFFC usage=0x0001
+13:36:18.724 ● connected AU05  input interface  usagePage=0x000C usage=0x0001
 
-   开始监听，请操作 Vibe Key…
+   Listening. Use the Vibe Key…
 
 
-  主动查询设备状态（只读）
+  Querying device state (read-only)
 
-  → 查询 设备在线状态           06 03 0a 01
-13:36:18.730 厂商 ← 读 设备在线状态  01         cmd=0x06 flags=0 len=63
-  → 查询 设备 flashId       01 04 0b 01
-13:36:19.174 厂商 ← 读 设备 flashId  41 50 35 33 30 30 32 xx xx xx xx xx xx xx xx xx cmd=0x01 flags=4 len=63
-  → 查询 设备 SN            01 01 0b 01
-13:36:19.614 厂商 ← 读 设备 SN  0a 00 xx xx xx xx xx xx xx xx xx xx cmd=0x01 flags=4 len=63
-13:36:19.618 厂商 ← 读 设备 SN  0a 00 xx xx xx xx xx xx xx xx xx xx cmd=0x01 flags=4 len=63
-13:36:19.624 厂商 ← 读 设备 SN  07 01 xx xx xx xx xx xx xx cmd=0x01 flags=4 len=63
-13:36:19.628 厂商 ← 读 设备 SN  07 01 xx xx xx xx xx xx xx cmd=0x01 flags=4 len=63
-13:36:19.634 厂商 ← 读 设备 SN  07 01 xx xx xx xx xx xx xx cmd=0x01 flags=4 len=63
-  → 查询 固件版本             01 04 04 01
-13:36:20.054 厂商 ← 读 固件版本  41 00 00 28 28 01 04 04 02 26 08 13 20 30 cmd=0x01 flags=4 len=63
-  → 查询 硬件版本             01 01 41 01
-13:36:20.484 厂商 ← 读 硬件版本  全 0（未配置）     cmd=0x01 flags=4 len=63
-  → 查询 dongle 版本        06 02 03 01
-13:36:20.909 厂商 ← 读 dongle 版本  41 00 00 16 28 00 04 04 02 26 08 13 20 30 cmd=0x06 flags=0 len=63
-  → 查询 电量               01 01 02 01
-13:36:21.364 厂商 ← 读 电量  d9 0d 1e 00 ef 01 cmd=0x01 flags=4 len=63
-  → 查询 亮度               01 06 20 01
-13:36:21.800 厂商 ← 读 亮度  全 0（未配置）       cmd=0x01 flags=4 len=63
-  → 查询 Hooks 模式         01 0b 89 01
-  → 查询 指示灯参数            01 0b 88 01
-13:36:22.660 厂商 ← 读 指示灯参数  [00 00 02 07 02 0a 02 07 02 02 0a 02 07 02 02 0a] cmd=0x01 flags=4 len=63
-  → 查询 全部按键功能           01 06 31 01
-13:36:23.094 厂商 ← 读 全部按键功能  全 0（未配置）   cmd=0x01 flags=4 len=63
-  → 查询 按键功能支持           01 06 38 01
-13:36:23.530 厂商 ← 读 按键功能支持  全 0（未配置）   cmd=0x01 flags=4 len=63
-  → 查询 AI 按钮功能          01 06 21 01
-13:36:23.960 厂商 ← 读 AI 按钮功能  全 0（未配置）  cmd=0x01 flags=4 len=63
-  → 查询 麦克风开关            01 01 2a 01
-13:36:24.390 厂商 ← 读 麦克风开关  全 0（未配置）    cmd=0x01 flags=4 len=63
-  → 查询 麦克风降噪等级          01 01 90 01
-13:36:24.822 厂商 ← 读 麦克风降噪等级  低=0 高=100  低=0 高=100  (双麦) cmd=0x01 flags=4 len=63
-  → 查询 马达强度             01 06 40 01
-13:36:25.258 厂商 ← 读 马达强度  全 0（未配置）     cmd=0x01 flags=4 len=63
-  → 查询 旋钮开关             01 01 34 01
-13:36:25.688 厂商 ← 读 旋钮开关  全 0（未配置）     cmd=0x01 flags=4 len=63
-13:36:28.818 厂商 → 通知/心跳 ctr=2126512131545 cmd=0x0B flags=0 len=63
-13:36:28.960 按键     ⌨ 旋钮 按下  PrintScreen                178 ms
-13:36:32.822 旋钮     ⟳ 旋钮 ← 左拧 Backspace                    2 ms
-13:36:33.778 旋钮     ⟳ 旋钮 → 右拧 RightArrow                   3 ms
-13:36:35.209 按键     ⌨ 键 1 (上) ErrorRollOver —— 无效码       132 ms
-13:36:36.164 按键     ⌨ 键 2 (中) Enter                      147 ms
-13:36:36.908 按键     ⌨ 键 3 (下) Esc                         90 ms
-13:37:37.979 按键     ⌨ 旋钮 按下  PrintScreen                156 ms
-13:37:39.189 按键     ⌨ 旋钮 按下  PrintScreen                111 ms
-13:37:39.684 按键     ⌨ 旋钮 按下  PrintScreen                105 ms
-13:37:40.699 旋钮     ⟳ 旋钮 ← 左拧 Backspace                    6 ms
-13:37:40.769 旋钮     ⟳ 旋钮 ← 左拧 Backspace                    7 ms
-13:37:40.918 旋钮     ⟳ 旋钮 ← 左拧 Backspace                    3 ms
-13:37:40.982 旋钮     ⟳ 旋钮 ← 左拧 Backspace                    3 ms
-13:37:41.025 旋钮     ⟳ 旋钮 ← 左拧 Backspace                    7 ms
-13:37:41.119 旋钮     ⟳ 旋钮 ← 左拧 Backspace                    6 ms
-13:37:41.533 旋钮     ⟳ 旋钮 → 右拧 RightArrow                   3 ms
-13:37:41.558 旋钮     ⟳ 旋钮 → 右拧 RightArrow                   4 ms
-13:37:41.585 旋钮     ⟳ 旋钮 → 右拧 RightArrow                   7 ms
-13:37:41.655 旋钮     ⟳ 旋钮 → 右拧 RightArrow                   7 ms
-13:37:41.698 旋钮     ⟳ 旋钮 → 右拧 RightArrow                   4 ms
-13:37:41.743 旋钮     ⟳ 旋钮 → 右拧 RightArrow                   5 ms
-13:37:41.794 旋钮     ⟳ 旋钮 → 右拧 RightArrow                   6 ms
-13:37:41.833 旋钮     ⟳ 旋钮 → 右拧 RightArrow                   6 ms
-13:37:41.872 旋钮     ⟳ 旋钮 → 右拧 RightArrow                   3 ms
-13:37:41.899 旋钮     ⟳ 旋钮 → 右拧 RightArrow                   6 ms
-13:37:41.938 旋钮     ⟳ 旋钮 → 右拧 RightArrow                   6 ms
-13:37:41.984 旋钮     ⟳ 旋钮 → 右拧 RightArrow                   7 ms
-13:37:42.042 旋钮     ⟳ 旋钮 → 右拧 RightArrow                   3 ms
-13:37:42.114 旋钮     ⟳ 旋钮 → 右拧 RightArrow                   6 ms
-13:37:42.144 旋钮     ⟳ 旋钮 → 右拧 RightArrow                   6 ms
-13:37:42.663 按键     ⌨ 键 1 (上) ErrorRollOver —— 无效码       120 ms
-13:37:42.890 按键     ⌨ 键 2 (中) Enter                       91 ms
-13:37:43.128 按键     ⌨ 键 3 (下) Esc                        105 ms
-13:41:34.384 厂商 ← 读 按键快捷功能  00 01 01 02 01 cmd=0x01 flags=4 len=63
-13:41:34.994 厂商 ← 读 按键快捷功能  01 01 01 02 28 cmd=0x01 flags=4 len=63
-13:41:35.594 厂商 ← 读 按键快捷功能  02 01 01 02 29 cmd=0x01 flags=4 len=63
-13:41:36.194 厂商 ← 读 按键快捷功能  03 01 01 02 46 cmd=0x01 flags=4 len=63
-13:41:36.802 厂商 ← 读 按键快捷功能  04 01 01 02 4f cmd=0x01 flags=4 len=63
-13:41:37.406 厂商 ← 读 按键快捷功能  05 01 01 02 2a cmd=0x01 flags=4 len=63
-13:41:38.018 厂商 ← 读 按键快捷功能  06         cmd=0x01 flags=4 len=63
-13:41:38.617 厂商 ← 读 按键快捷功能  07         cmd=0x01 flags=4 len=63
-13:42:12.446 厂商 ← 读 按键快捷功能  00 01 01 02 01 cmd=0x01 flags=4 len=63
-13:42:13.051 厂商 ← 写 按键快捷功能  00 01 01 02 68 cmd=0x01 flags=4 len=63
-13:42:13.655 厂商 ← 读 按键快捷功能  00 01 01 02 68 cmd=0x01 flags=4 len=63
-13:42:14.263 厂商 ← 读 按键快捷功能  01 01 01 02 28 cmd=0x01 flags=4 len=63
-13:42:14.865 厂商 ← 读 按键快捷功能  02 01 01 02 29 cmd=0x01 flags=4 len=63
-13:42:15.524 厂商 ← 读 按键快捷功能  03 01 01 02 46 cmd=0x01 flags=4 len=63
-13:42:16.124 厂商 ← 读 按键快捷功能  04 01 01 02 4f cmd=0x01 flags=4 len=63
-13:42:16.736 厂商 ← 读 按键快捷功能  05 01 01 02 2a cmd=0x01 flags=4 len=63
+  → query device online state  06 03 0a 01
+13:36:18.730 vendor ← read device online state  01  cmd=0x06 flags=0 len=63
+  → query device flashId  01 04 0b 01
+13:36:19.174 vendor ← read device flashId  41 50 35 33 30 30 32 xx xx xx xx xx xx xx xx xx cmd=0x01 flags=4 len=63
+  → query device SN     01 01 0b 01
+13:36:19.614 vendor ← read device SN  0a 00 xx xx xx xx xx xx xx xx xx xx cmd=0x01 flags=4 len=63
+13:36:19.618 vendor ← read device SN  0a 00 xx xx xx xx xx xx xx xx xx xx cmd=0x01 flags=4 len=63
+13:36:19.624 vendor ← read device SN  07 01 xx xx xx xx xx xx xx cmd=0x01 flags=4 len=63
+13:36:19.628 vendor ← read device SN  07 01 xx xx xx xx xx xx xx cmd=0x01 flags=4 len=63
+13:36:19.634 vendor ← read device SN  07 01 xx xx xx xx xx xx xx cmd=0x01 flags=4 len=63
+  → query firmware version  01 04 04 01
+13:36:20.054 vendor ← read firmware version  41 00 00 28 28 01 04 04 02 26 08 13 20 30 cmd=0x01 flags=4 len=63
+  → query hardware version  01 01 41 01
+13:36:20.484 vendor ← read hardware version  all 0 (unset)  cmd=0x01 flags=4 len=63
+  → query dongle version  06 02 03 01
+13:36:20.909 vendor ← read dongle version  41 00 00 16 28 00 04 04 02 26 08 13 20 30 cmd=0x06 flags=0 len=63
+  → query battery       01 01 02 01
+13:36:21.364 vendor ← read battery  d9 0d 1e 00 ef 01 cmd=0x01 flags=4 len=63
+  → query brightness    01 06 20 01
+13:36:21.800 vendor ← read brightness  all 0 (unset)  cmd=0x01 flags=4 len=63
+  → query Hooks mode    01 0b 89 01
+  → query indicator light parameters  01 0b 88 01
+13:36:22.660 vendor ← read indicator light parameters  [00 00 02 07 02 0a 02 07 02 02 0a 02 07 02 02 0a] cmd=0x01 flags=4 len=63
+  → query all key functions  01 06 31 01
+13:36:23.094 vendor ← read all key functions  all 0 (unset)  cmd=0x01 flags=4 len=63
+  → query key function support  01 06 38 01
+13:36:23.530 vendor ← read key function support  all 0 (unset)  cmd=0x01 flags=4 len=63
+  → query AI button function  01 06 21 01
+13:36:23.960 vendor ← read AI button function  all 0 (unset)  cmd=0x01 flags=4 len=63
+  → query mic switch    01 01 2a 01
+13:36:24.390 vendor ← read mic switch  all 0 (unset)  cmd=0x01 flags=4 len=63
+  → query mic noise reduction level  01 01 90 01
+13:36:24.822 vendor ← read mic noise reduction level  low=0 high=100  low=0 high=100  (dual mic) cmd=0x01 flags=4 len=63
+  → query motor strength  01 06 40 01
+13:36:25.258 vendor ← read motor strength  all 0 (unset)  cmd=0x01 flags=4 len=63
+  → query knob switch   01 01 34 01
+13:36:25.688 vendor ← read knob switch  all 0 (unset)  cmd=0x01 flags=4 len=63
+13:36:28.818 vendor → notice/heartbeat ctr=2126512131545 cmd=0x0B flags=0 len=63
+13:36:28.960 key    ⌨ Knob press     PrintScreen                178 ms
+13:36:32.822 knob   ⟳ Knob ← left    Backspace                    2 ms
+13:36:33.778 knob   ⟳ Knob → right   RightArrow                   3 ms
+13:36:35.209 key    ⌨ Key 1 (top)    ErrorRollOver — invalid code   132 ms
+13:36:36.164 key    ⌨ Key 2 (middle) Enter                      147 ms
+13:36:36.908 key    ⌨ Key 3 (bottom) Esc                         90 ms
+13:37:37.979 key    ⌨ Knob press     PrintScreen                156 ms
+13:37:39.189 key    ⌨ Knob press     PrintScreen                111 ms
+13:37:39.684 key    ⌨ Knob press     PrintScreen                105 ms
+13:37:40.699 knob   ⟳ Knob ← left    Backspace                    6 ms
+13:37:40.769 knob   ⟳ Knob ← left    Backspace                    7 ms
+13:37:40.918 knob   ⟳ Knob ← left    Backspace                    3 ms
+13:37:40.982 knob   ⟳ Knob ← left    Backspace                    3 ms
+13:37:41.025 knob   ⟳ Knob ← left    Backspace                    7 ms
+13:37:41.119 knob   ⟳ Knob ← left    Backspace                    6 ms
+13:37:41.533 knob   ⟳ Knob → right   RightArrow                   3 ms
+13:37:41.558 knob   ⟳ Knob → right   RightArrow                   4 ms
+13:37:41.585 knob   ⟳ Knob → right   RightArrow                   7 ms
+13:37:41.655 knob   ⟳ Knob → right   RightArrow                   7 ms
+13:37:41.698 knob   ⟳ Knob → right   RightArrow                   4 ms
+13:37:41.743 knob   ⟳ Knob → right   RightArrow                   5 ms
+13:37:41.794 knob   ⟳ Knob → right   RightArrow                   6 ms
+13:37:41.833 knob   ⟳ Knob → right   RightArrow                   6 ms
+13:37:41.872 knob   ⟳ Knob → right   RightArrow                   3 ms
+13:37:41.899 knob   ⟳ Knob → right   RightArrow                   6 ms
+13:37:41.938 knob   ⟳ Knob → right   RightArrow                   6 ms
+13:37:41.984 knob   ⟳ Knob → right   RightArrow                   7 ms
+13:37:42.042 knob   ⟳ Knob → right   RightArrow                   3 ms
+13:37:42.114 knob   ⟳ Knob → right   RightArrow                   6 ms
+13:37:42.144 knob   ⟳ Knob → right   RightArrow                   6 ms
+13:37:42.663 key    ⌨ Key 1 (top)    ErrorRollOver — invalid code   120 ms
+13:37:42.890 key    ⌨ Key 2 (middle) Enter                       91 ms
+13:37:43.128 key    ⌨ Key 3 (bottom) Esc                        105 ms
+13:41:34.384 vendor ← read key shortcut function  00 01 01 02 01 cmd=0x01 flags=4 len=63
+13:41:34.994 vendor ← read key shortcut function  01 01 01 02 28 cmd=0x01 flags=4 len=63
+13:41:35.594 vendor ← read key shortcut function  02 01 01 02 29 cmd=0x01 flags=4 len=63
+13:41:36.194 vendor ← read key shortcut function  03 01 01 02 46 cmd=0x01 flags=4 len=63
+13:41:36.802 vendor ← read key shortcut function  04 01 01 02 4f cmd=0x01 flags=4 len=63
+13:41:37.406 vendor ← read key shortcut function  05 01 01 02 2a cmd=0x01 flags=4 len=63
+13:41:38.018 vendor ← read key shortcut function  06  cmd=0x01 flags=4 len=63
+13:41:38.617 vendor ← read key shortcut function  07  cmd=0x01 flags=4 len=63
+13:42:12.446 vendor ← read key shortcut function  00 01 01 02 01 cmd=0x01 flags=4 len=63
+13:42:13.051 vendor ← write key shortcut function  00 01 01 02 68 cmd=0x01 flags=4 len=63
+13:42:13.655 vendor ← read key shortcut function  00 01 01 02 68 cmd=0x01 flags=4 len=63
+13:42:14.263 vendor ← read key shortcut function  01 01 01 02 28 cmd=0x01 flags=4 len=63
+13:42:14.865 vendor ← read key shortcut function  02 01 01 02 29 cmd=0x01 flags=4 len=63
+13:42:15.524 vendor ← read key shortcut function  03 01 01 02 46 cmd=0x01 flags=4 len=63
+13:42:16.124 vendor ← read key shortcut function  04 01 01 02 4f cmd=0x01 flags=4 len=63
+13:42:16.736 vendor ← read key shortcut function  05 01 01 02 2a cmd=0x01 flags=4 len=63
 
 ===== 2026-09-21T13:42:26 =====
 ════════════════════════════════════════════════════════════════
-   Vibe Key 终端监控    Ctrl-C 退出
+   Vibe Key terminal monitor  Ctrl-C to quit
 ════════════════════════════════════════════════════════════════
-   TEA/ECB 解密已启用 · 不依赖 Ulanzi Studio
-   注意：按键会注入当前焦点窗口，建议保持本终端在前台
+   TEA/ECB decryption enabled · no Ulanzi Studio required
+   Note: key presses are injected into the focused window; keep this terminal in front
 
-13:42:26.351 ● 已连接 AU05  厂商通道  usagePage=0xFFFC usage=0x0001
-13:42:26.369 ● 已连接 AU05  输入接口  usagePage=0x000C usage=0x0001
+13:42:26.351 ● connected AU05  vendor channel  usagePage=0xFFFC usage=0x0001
+13:42:26.369 ● connected AU05  input interface  usagePage=0x000C usage=0x0001
 
-   开始监听，请操作 Vibe Key…
+   Listening. Use the Vibe Key…
 
-13:43:30.845 厂商 → 通知/心跳 ctr=2130807098827      cmd=0x0B flags=0 len=63
-13:43:30.984 按键     ⌨ 未知 0x68        F13                        185 ms
+13:43:30.845 vendor → notice/heartbeat ctr=2130807098827  cmd=0x0B flags=0 len=63
+13:43:30.984 key    ⌨ unknown 0x68   F13                        185 ms
 
 ===== 2026-09-21T13:44:14 =====
 ════════════════════════════════════════════════════════════════
-   Vibe Key 终端监控    Ctrl-C 退出
+   Vibe Key terminal monitor  Ctrl-C to quit
 ════════════════════════════════════════════════════════════════
-   TEA/ECB 解密已启用 · 不依赖 Ulanzi Studio
-   注意：按键会注入当前焦点窗口，建议保持本终端在前台
+   TEA/ECB decryption enabled · no Ulanzi Studio required
+   Note: key presses are injected into the focused window; keep this terminal in front
 
-13:44:14.795 ● 已连接 AU05  厂商通道  usagePage=0xFFFC usage=0x0001
-13:44:14.815 ● 已连接 AU05  输入接口  usagePage=0x000C usage=0x0001
+13:44:14.795 ● connected AU05  vendor channel  usagePage=0xFFFC usage=0x0001
+13:44:14.815 ● connected AU05  input interface  usagePage=0x000C usage=0x0001
 
-   开始监听，请操作 Vibe Key…
+   Listening. Use the Vibe Key…
 
 
-  设备端按键配置（index 0-5 = 六个控件）
+  On-device key configuration (index 0-5 = six controls)
 
-  index     控件               类型           键码
+  index     control          type         key code
   ──────────────────────────────────────────────────────────
-13:44:14.839 厂商 ← 读 按键快捷功能  00 01 01 02 68     cmd=0x01 flags=4 len=63
-13:44:14.839 厂商 ← 读 按键快捷功能  00 01 01 02 68     cmd=0x01 flags=4 len=63
-  0         键 1 (上)          按键           F13 0x68
-13:44:15.443 厂商 ← 读 按键快捷功能  01 01 01 02 28     cmd=0x01 flags=4 len=63
-13:44:15.443 厂商 ← 读 按键快捷功能  01 01 01 02 28     cmd=0x01 flags=4 len=63
-  1         键 2 (中)          按键           Enter 0x28
-13:44:16.049 厂商 ← 读 按键快捷功能  02 01 01 02 29     cmd=0x01 flags=4 len=63
-13:44:16.049 厂商 ← 读 按键快捷功能  02 01 01 02 29     cmd=0x01 flags=4 len=63
-  2         键 3 (下)          按键           Esc 0x29
-13:44:16.653 厂商 ← 读 按键快捷功能  03 01 01 02 46     cmd=0x01 flags=4 len=63
-13:44:16.653 厂商 ← 读 按键快捷功能  03 01 01 02 46     cmd=0x01 flags=4 len=63
-  3         旋钮 按下            按键           PrintScreen 0x46
-13:44:17.259 厂商 ← 读 按键快捷功能  04 01 01 02 4f     cmd=0x01 flags=4 len=63
-13:44:17.259 厂商 ← 读 按键快捷功能  04 01 01 02 4f     cmd=0x01 flags=4 len=63
-  4         旋钮 → 右拧          按键           →右方向键 0x4F
-13:44:17.863 厂商 ← 读 按键快捷功能  05 01 01 02 2a     cmd=0x01 flags=4 len=63
-13:44:17.863 厂商 ← 读 按键快捷功能  05 01 01 02 2a     cmd=0x01 flags=4 len=63
-  5         旋钮 ← 左拧          按键           Backspace 0x2A
+13:44:14.839 vendor ← read key shortcut function  00 01 01 02 68  cmd=0x01 flags=4 len=63
+13:44:14.839 vendor ← read key shortcut function  00 01 01 02 68  cmd=0x01 flags=4 len=63
+  0         Key 1 (top)      key          F13 0x68
+13:44:15.443 vendor ← read key shortcut function  01 01 01 02 28  cmd=0x01 flags=4 len=63
+13:44:15.443 vendor ← read key shortcut function  01 01 01 02 28  cmd=0x01 flags=4 len=63
+  1         Key 2 (middle)   key          Enter 0x28
+13:44:16.049 vendor ← read key shortcut function  02 01 01 02 29  cmd=0x01 flags=4 len=63
+13:44:16.049 vendor ← read key shortcut function  02 01 01 02 29  cmd=0x01 flags=4 len=63
+  2         Key 3 (bottom)   key          Esc 0x29
+13:44:16.653 vendor ← read key shortcut function  03 01 01 02 46  cmd=0x01 flags=4 len=63
+13:44:16.653 vendor ← read key shortcut function  03 01 01 02 46  cmd=0x01 flags=4 len=63
+  3         Knob press       key          PrintScreen 0x46
+13:44:17.259 vendor ← read key shortcut function  04 01 01 02 4f  cmd=0x01 flags=4 len=63
+13:44:17.259 vendor ← read key shortcut function  04 01 01 02 4f  cmd=0x01 flags=4 len=63
+  4         Knob → right     key          →RightArrow 0x4F
+13:44:17.863 vendor ← read key shortcut function  05 01 01 02 2a  cmd=0x01 flags=4 len=63
+13:44:17.863 vendor ← read key shortcut function  05 01 01 02 2a  cmd=0x01 flags=4 len=63
+  5         Knob ← left      key          Backspace 0x2A
 
 
 ────────────────────────────────────────────────────────────────
-  本次会话统计
+  Session statistics
 ────────────────────────────────────────────────────────────────
-  （保活往返）                             2
-  厂商 ← 读 按键快捷功能  00 01 01 02 68      1
-  厂商 ← 读 按键快捷功能  01 01 01 02 28      1
-  厂商 ← 读 按键快捷功能  02 01 01 02 29      1
-  厂商 ← 读 按键快捷功能  03 01 01 02 46      1
-  厂商 ← 读 按键快捷功能  04 01 01 02 4f      1
-  厂商 ← 读 按键快捷功能  05 01 01 02 2a      1
-  时长                                 3.8s
+  (keepalive round trips)            2
+  vendor ← read key shortcut function  00 01 01 02 68  1
+  vendor ← read key shortcut function  01 01 01 02 28  1
+  vendor ← read key shortcut function  02 01 01 02 29  1
+  vendor ← read key shortcut function  03 01 01 02 46  1
+  vendor ← read key shortcut function  04 01 01 02 4f  1
+  vendor ← read key shortcut function  05 01 01 02 2a  1
+  duration                           3.8s
 
-   事件已写入 /tmp/vibekey-events.log
+   Events written to /tmp/vibekey-events.log
 
 ===== 2026-09-21T13:44:21 =====
 ════════════════════════════════════════════════════════════════
-   Vibe Key 终端监控    Ctrl-C 退出
+   Vibe Key terminal monitor  Ctrl-C to quit
 ════════════════════════════════════════════════════════════════
-   TEA/ECB 解密已启用 · 不依赖 Ulanzi Studio
-   注意：按键会注入当前焦点窗口，建议保持本终端在前台
+   TEA/ECB decryption enabled · no Ulanzi Studio required
+   Note: key presses are injected into the focused window; keep this terminal in front
 
-13:44:21.292 ● 已连接 AU05  厂商通道  usagePage=0xFFFC usage=0x0001
-13:44:21.312 ● 已连接 AU05  输入接口  usagePage=0x000C usage=0x0001
+13:44:21.292 ● connected AU05  vendor channel  usagePage=0xFFFC usage=0x0001
+13:44:21.312 ● connected AU05  input interface  usagePage=0x000C usage=0x0001
 
-   开始监听，请操作 Vibe Key…
+   Listening. Use the Vibe Key…
 
 
-  设备端按键配置（index 0-5 = 六个控件）
+  On-device key configuration (index 0-5 = six controls)
 
-  index     控件               类型           键码
+  index     control          type         key code
   ──────────────────────────────────────────────────────────
-13:44:21.333 厂商 ← 读 按键快捷功能  00 01 01 02 68     cmd=0x01 flags=4 len=63
-13:44:21.333 厂商 ← 读 按键快捷功能  00 01 01 02 68     cmd=0x01 flags=4 len=63
-  0         键 1 (上)          按键           F13 0x68
-13:44:21.935 厂商 ← 读 按键快捷功能  01 01 01 02 28     cmd=0x01 flags=4 len=63
-13:44:21.935 厂商 ← 读 按键快捷功能  01 01 01 02 28     cmd=0x01 flags=4 len=63
-  1         键 2 (中)          按键           Enter 0x28
-13:44:22.549 厂商 ← 读 按键快捷功能  02 01 01 02 29     cmd=0x01 flags=4 len=63
-13:44:22.549 厂商 ← 读 按键快捷功能  02 01 01 02 29     cmd=0x01 flags=4 len=63
-  2         键 3 (下)          按键           Esc 0x29
-13:44:23.151 厂商 ← 读 按键快捷功能  03 01 01 02 46     cmd=0x01 flags=4 len=63
-13:44:23.151 厂商 ← 读 按键快捷功能  03 01 01 02 46     cmd=0x01 flags=4 len=63
-  3         旋钮 按下            按键           PrintScreen 0x46
-13:44:23.755 厂商 ← 读 按键快捷功能  04 01 01 02 4f     cmd=0x01 flags=4 len=63
-13:44:23.755 厂商 ← 读 按键快捷功能  04 01 01 02 4f     cmd=0x01 flags=4 len=63
-  4         旋钮 → 右拧          按键           →右方向键 0x4F
-13:44:24.365 厂商 ← 读 按键快捷功能  05 01 01 02 2a     cmd=0x01 flags=4 len=63
-13:44:24.365 厂商 ← 读 按键快捷功能  05 01 01 02 2a     cmd=0x01 flags=4 len=63
-  5         旋钮 ← 左拧          按键           Backspace 0x2A
+13:44:21.333 vendor ← read key shortcut function  00 01 01 02 68  cmd=0x01 flags=4 len=63
+13:44:21.333 vendor ← read key shortcut function  00 01 01 02 68  cmd=0x01 flags=4 len=63
+  0         Key 1 (top)      key          F13 0x68
+13:44:21.935 vendor ← read key shortcut function  01 01 01 02 28  cmd=0x01 flags=4 len=63
+13:44:21.935 vendor ← read key shortcut function  01 01 01 02 28  cmd=0x01 flags=4 len=63
+  1         Key 2 (middle)   key          Enter 0x28
+13:44:22.549 vendor ← read key shortcut function  02 01 01 02 29  cmd=0x01 flags=4 len=63
+13:44:22.549 vendor ← read key shortcut function  02 01 01 02 29  cmd=0x01 flags=4 len=63
+  2         Key 3 (bottom)   key          Esc 0x29
+13:44:23.151 vendor ← read key shortcut function  03 01 01 02 46  cmd=0x01 flags=4 len=63
+13:44:23.151 vendor ← read key shortcut function  03 01 01 02 46  cmd=0x01 flags=4 len=63
+  3         Knob press       key          PrintScreen 0x46
+13:44:23.755 vendor ← read key shortcut function  04 01 01 02 4f  cmd=0x01 flags=4 len=63
+13:44:23.755 vendor ← read key shortcut function  04 01 01 02 4f  cmd=0x01 flags=4 len=63
+  4         Knob → right     key          →RightArrow 0x4F
+13:44:24.365 vendor ← read key shortcut function  05 01 01 02 2a  cmd=0x01 flags=4 len=63
+13:44:24.365 vendor ← read key shortcut function  05 01 01 02 2a  cmd=0x01 flags=4 len=63
+  5         Knob ← left      key          Backspace 0x2A
 
 
 ────────────────────────────────────────────────────────────────
-  本次会话统计
+  Session statistics
 ────────────────────────────────────────────────────────────────
-  （保活往返）                             2
-  厂商 ← 读 按键快捷功能  00 01 01 02 68      1
-  厂商 ← 读 按键快捷功能  01 01 01 02 28      1
-  厂商 ← 读 按键快捷功能  02 01 01 02 29      1
-  厂商 ← 读 按键快捷功能  03 01 01 02 46      1
-  厂商 ← 读 按键快捷功能  04 01 01 02 4f      1
-  厂商 ← 读 按键快捷功能  05 01 01 02 2a      1
-  时长                                 3.8s
+  (keepalive round trips)            2
+  vendor ← read key shortcut function  00 01 01 02 68  1
+  vendor ← read key shortcut function  01 01 01 02 28  1
+  vendor ← read key shortcut function  02 01 01 02 29  1
+  vendor ← read key shortcut function  03 01 01 02 46  1
+  vendor ← read key shortcut function  04 01 01 02 4f  1
+  vendor ← read key shortcut function  05 01 01 02 2a  1
+  duration                           3.8s
 
-   事件已写入 /tmp/vibekey-events.log
+   Events written to /tmp/vibekey-events.log
 
 ===== 2026-09-21T13:44:31 =====
 ════════════════════════════════════════════════════════════════
-   Vibe Key 终端监控    Ctrl-C 退出
+   Vibe Key terminal monitor  Ctrl-C to quit
 ════════════════════════════════════════════════════════════════
-   TEA/ECB 解密已启用 · 不依赖 Ulanzi Studio
-   注意：按键会注入当前焦点窗口，建议保持本终端在前台
+   TEA/ECB decryption enabled · no Ulanzi Studio required
+   Note: key presses are injected into the focused window; keep this terminal in front
 
-13:44:31.547 ● 已连接 AU05  厂商通道  usagePage=0xFFFC usage=0x0001
-13:44:31.567 ● 已连接 AU05  输入接口  usagePage=0x000C usage=0x0001
+13:44:31.547 ● connected AU05  vendor channel  usagePage=0xFFFC usage=0x0001
+13:44:31.567 ● connected AU05  input interface  usagePage=0x000C usage=0x0001
 
-  设备端按键配置（index 0-5 = 六个控件）
+  On-device key configuration (index 0-5 = six controls)
 
-  index     控件               类型           键码
+  index     control          type         key code
   ──────────────────────────────────────────────────────────
-13:44:31.589 厂商 ← 读 按键快捷功能  00 01 01 02 68     cmd=0x01 flags=4 len=63
-  0         键 1 (上)          按键           F13 0x68
-13:44:32.193 厂商 ← 读 按键快捷功能  01 01 01 02 28     cmd=0x01 flags=4 len=63
-  1         键 2 (中)          按键           Enter 0x28
-13:44:32.799 厂商 ← 读 按键快捷功能  02 01 01 02 29     cmd=0x01 flags=4 len=63
-  2         键 3 (下)          按键           Esc 0x29
-13:44:33.403 厂商 ← 读 按键快捷功能  03 01 01 02 46     cmd=0x01 flags=4 len=63
-  3         旋钮 按下            按键           PrintScreen 0x46
-13:44:34.015 厂商 ← 读 按键快捷功能  04 01 01 02 4f     cmd=0x01 flags=4 len=63
-  4         旋钮 → 右拧          按键           →右方向键 0x4F
-13:44:34.613 厂商 ← 读 按键快捷功能  05 01 01 02 2a     cmd=0x01 flags=4 len=63
-  5         旋钮 ← 左拧          按键           Backspace 0x2A
+13:44:31.589 vendor ← read key shortcut function  00 01 01 02 68  cmd=0x01 flags=4 len=63
+  0         Key 1 (top)      key          F13 0x68
+13:44:32.193 vendor ← read key shortcut function  01 01 01 02 28  cmd=0x01 flags=4 len=63
+  1         Key 2 (middle)   key          Enter 0x28
+13:44:32.799 vendor ← read key shortcut function  02 01 01 02 29  cmd=0x01 flags=4 len=63
+  2         Key 3 (bottom)   key          Esc 0x29
+13:44:33.403 vendor ← read key shortcut function  03 01 01 02 46  cmd=0x01 flags=4 len=63
+  3         Knob press       key          PrintScreen 0x46
+13:44:34.015 vendor ← read key shortcut function  04 01 01 02 4f  cmd=0x01 flags=4 len=63
+  4         Knob → right     key          →RightArrow 0x4F
+13:44:34.613 vendor ← read key shortcut function  05 01 01 02 2a  cmd=0x01 flags=4 len=63
+  5         Knob ← left      key          Backspace 0x2A
 
 
 ────────────────────────────────────────────────────────────────
-  本次会话统计
+  Session statistics
 ────────────────────────────────────────────────────────────────
-  （没有捕获到任何事件）
-  时长                                 3.8s
+  (no events captured)
+  duration                           3.8s
 
-   事件已写入 /tmp/vibekey-events.log
+   Events written to /tmp/vibekey-events.log
 
 ===== 2026-09-21T13:44:38 =====
 ════════════════════════════════════════════════════════════════
-   Vibe Key 终端监控    Ctrl-C 退出
+   Vibe Key terminal monitor  Ctrl-C to quit
 ════════════════════════════════════════════════════════════════
-   TEA/ECB 解密已启用 · 不依赖 Ulanzi Studio
-   注意：按键会注入当前焦点窗口，建议保持本终端在前台
+   TEA/ECB decryption enabled · no Ulanzi Studio required
+   Note: key presses are injected into the focused window; keep this terminal in front
 
-13:44:38.472 ● 已连接 AU05  厂商通道  usagePage=0xFFFC usage=0x0001
-13:44:38.501 ● 已连接 AU05  输入接口  usagePage=0x000C usage=0x0001
+13:44:38.472 ● connected AU05  vendor channel  usagePage=0xFFFC usage=0x0001
+13:44:38.501 ● connected AU05  input interface  usagePage=0x000C usage=0x0001
 
-  修改设备端按键配置
+  Changing the on-device key configuration
 
-13:44:38.525 厂商 ← 读 按键快捷功能  00 01 01 02 68     cmd=0x01 flags=4 len=63
-13:44:39.125 厂商 ← 写 按键快捷功能  00 01 01 02 01     cmd=0x01 flags=4 len=63
-13:44:39.735 厂商 ← 读 按键快捷功能  00 01 01 02 01     cmd=0x01 flags=4 len=63
-  0  键 1 (上)        F13                    →  0x01 (无效码/未配置) 0x01   ✔ 已写入并确认
+13:44:38.525 vendor ← read key shortcut function  00 01 01 02 68  cmd=0x01 flags=4 len=63
+13:44:39.125 vendor ← write key shortcut function  00 01 01 02 01  cmd=0x01 flags=4 len=63
+13:44:39.735 vendor ← read key shortcut function  00 01 01 02 01  cmd=0x01 flags=4 len=63
+  0  Key 1 (top)    F13                    →  0x01 (invalid/unset) 0x01  ✔ written and confirmed
 
 
 ────────────────────────────────────────────────────────────────
-  本次会话统计
+  Session statistics
 ────────────────────────────────────────────────────────────────
-  （没有捕获到任何事件）
-  时长                                 2.0s
+  (no events captured)
+  duration                           2.0s
 
-   事件已写入 /tmp/vibekey-events.log
+   Events written to /tmp/vibekey-events.log
 
 ===== 2026-09-21T13:44:40 =====
 ════════════════════════════════════════════════════════════════
-   Vibe Key 终端监控    Ctrl-C 退出
+   Vibe Key terminal monitor  Ctrl-C to quit
 ════════════════════════════════════════════════════════════════
-   TEA/ECB 解密已启用 · 不依赖 Ulanzi Studio
-   注意：按键会注入当前焦点窗口，建议保持本终端在前台
+   TEA/ECB decryption enabled · no Ulanzi Studio required
+   Note: key presses are injected into the focused window; keep this terminal in front
 
-13:44:40.464 ● 已连接 AU05  厂商通道  usagePage=0xFFFC usage=0x0001
-13:44:40.479 ● 已连接 AU05  输入接口  usagePage=0x000C usage=0x0001
+13:44:40.464 ● connected AU05  vendor channel  usagePage=0xFFFC usage=0x0001
+13:44:40.479 ● connected AU05  input interface  usagePage=0x000C usage=0x0001
 
-  设备端按键配置（index 0-5 = 六个控件）
+  On-device key configuration (index 0-5 = six controls)
 
-  index     控件               类型           键码
+  index     control          type         key code
   ──────────────────────────────────────────────────────────
-13:44:40.503 厂商 ← 读 按键快捷功能  00 01 01 02 01     cmd=0x01 flags=4 len=63
-  0         键 1 (上)          按键           0x01 (无效码/未配置) 0x01
-13:44:41.105 厂商 ← 读 按键快捷功能  01 01 01 02 28     cmd=0x01 flags=4 len=63
-  1         键 2 (中)          按键           Enter 0x28
-13:44:41.713 厂商 ← 读 按键快捷功能  02 01 01 02 29     cmd=0x01 flags=4 len=63
-  2         键 3 (下)          按键           Esc 0x29
-13:44:42.313 厂商 ← 读 按键快捷功能  03 01 01 02 46     cmd=0x01 flags=4 len=63
-  3         旋钮 按下            按键           PrintScreen 0x46
-13:44:42.921 厂商 ← 读 按键快捷功能  04 01 01 02 4f     cmd=0x01 flags=4 len=63
-  4         旋钮 → 右拧          按键           →右方向键 0x4F
-13:44:43.531 厂商 ← 读 按键快捷功能  05 01 01 02 2a     cmd=0x01 flags=4 len=63
-  5         旋钮 ← 左拧          按键           Backspace 0x2A
+13:44:40.503 vendor ← read key shortcut function  00 01 01 02 01  cmd=0x01 flags=4 len=63
+  0         Key 1 (top)      key          0x01 (invalid/unset) 0x01
+13:44:41.105 vendor ← read key shortcut function  01 01 01 02 28  cmd=0x01 flags=4 len=63
+  1         Key 2 (middle)   key          Enter 0x28
+13:44:41.713 vendor ← read key shortcut function  02 01 01 02 29  cmd=0x01 flags=4 len=63
+  2         Key 3 (bottom)   key          Esc 0x29
+13:44:42.313 vendor ← read key shortcut function  03 01 01 02 46  cmd=0x01 flags=4 len=63
+  3         Knob press       key          PrintScreen 0x46
+13:44:42.921 vendor ← read key shortcut function  04 01 01 02 4f  cmd=0x01 flags=4 len=63
+  4         Knob → right     key          →RightArrow 0x4F
+13:44:43.531 vendor ← read key shortcut function  05 01 01 02 2a  cmd=0x01 flags=4 len=63
+  5         Knob ← left      key          Backspace 0x2A
 
 
 ────────────────────────────────────────────────────────────────
-  本次会话统计
+  Session statistics
 ────────────────────────────────────────────────────────────────
-  （没有捕获到任何事件）
-  时长                                 3.8s
+  (no events captured)
+  duration                           3.8s
 
-   事件已写入 /tmp/vibekey-events.log
+   Events written to /tmp/vibekey-events.log
 
 ===== 2026-09-21T13:48:11 =====
 ════════════════════════════════════════════════════════════════
-   Vibe Key 终端监控    Ctrl-C 退出
+   Vibe Key terminal monitor  Ctrl-C to quit
 ════════════════════════════════════════════════════════════════
-   TEA/ECB 解密已启用 · 不依赖 Ulanzi Studio
-   注意：按键会注入当前焦点窗口，建议保持本终端在前台
+   TEA/ECB decryption enabled · no Ulanzi Studio required
+   Note: key presses are injected into the focused window; keep this terminal in front
 
-13:48:11.035 ● 已连接 AU05  厂商通道  usagePage=0xFFFC usage=0x0001
-13:48:11.049 ● 已连接 AU05  输入接口  usagePage=0x000C usage=0x0001
+13:48:11.035 ● connected AU05  vendor channel  usagePage=0xFFFC usage=0x0001
+13:48:11.049 ● connected AU05  input interface  usagePage=0x000C usage=0x0001
 
-  设备端按键配置（index 0-5 = 六个控件）
+  On-device key configuration (index 0-5 = six controls)
 
-  index     控件               类型           键码
+  index     control          type         key code
   ──────────────────────────────────────────────────────────
-13:48:11.071 厂商 ← 读 按键快捷功能  00 01 01 02 01     cmd=0x01 flags=4 len=63
-  0         键 1 (上)          按键           0x01 (无效码/未配置) 0x01
-13:48:11.681 厂商 ← 读 按键快捷功能  01 01 01 02 28     cmd=0x01 flags=4 len=63
-  1         键 2 (中)          按键           Enter 0x28
-13:48:12.281 厂商 ← 读 按键快捷功能  02 01 01 02 29     cmd=0x01 flags=4 len=63
-  2         键 3 (下)          按键           Esc 0x29
-13:48:12.887 厂商 ← 读 按键快捷功能  03 01 01 02 46     cmd=0x01 flags=4 len=63
-  3         旋钮 按下            按键           PrintScreen 0x46
-13:48:13.491 厂商 ← 读 按键快捷功能  04 01 01 02 4f     cmd=0x01 flags=4 len=63
-  4         旋钮 → 右拧          按键           →右方向键 0x4F
-13:48:14.097 厂商 ← 读 按键快捷功能  05 01 01 02 2a     cmd=0x01 flags=4 len=63
-  5         旋钮 ← 左拧          按键           Backspace 0x2A
+13:48:11.071 vendor ← read key shortcut function  00 01 01 02 01  cmd=0x01 flags=4 len=63
+  0         Key 1 (top)      key          0x01 (invalid/unset) 0x01
+13:48:11.681 vendor ← read key shortcut function  01 01 01 02 28  cmd=0x01 flags=4 len=63
+  1         Key 2 (middle)   key          Enter 0x28
+13:48:12.281 vendor ← read key shortcut function  02 01 01 02 29  cmd=0x01 flags=4 len=63
+  2         Key 3 (bottom)   key          Esc 0x29
+13:48:12.887 vendor ← read key shortcut function  03 01 01 02 46  cmd=0x01 flags=4 len=63
+  3         Knob press       key          PrintScreen 0x46
+13:48:13.491 vendor ← read key shortcut function  04 01 01 02 4f  cmd=0x01 flags=4 len=63
+  4         Knob → right     key          →RightArrow 0x4F
+13:48:14.097 vendor ← read key shortcut function  05 01 01 02 2a  cmd=0x01 flags=4 len=63
+  5         Knob ← left      key          Backspace 0x2A
 
 
 ────────────────────────────────────────────────────────────────
-  本次会话统计
+  Session statistics
 ────────────────────────────────────────────────────────────────
-  （没有捕获到任何事件）
-  时长                                 3.8s
+  (no events captured)
+  duration                           3.8s
 
-   事件已写入 /tmp/vibekey-events.log
+   Events written to /tmp/vibekey-events.log
 
 ────────────────────────────────────────────────────────────────
-  本次会话统计
+  Session statistics
 ────────────────────────────────────────────────────────────────
-  （保活往返）                             286
-  厂商 ← 读 按键快捷功能  01 01 01 02 28      5
-  厂商 ← 读 按键快捷功能  02 01 01 02 29      5
-  厂商 ← 读 按键快捷功能  03 01 01 02 46      5
-  厂商 ← 读 按键快捷功能  04 01 01 02 4f      5
-  厂商 ← 读 按键快捷功能  05 01 01 02 2a      5
-  厂商 ← 读 按键快捷功能  00 01 01 02 68      4
-  厂商 ← 读 按键快捷功能  00 01 01 02 01      3
-  厂商 → 通知/心跳 ctr=2130807098827       1
-  按键 未知 0x68                         1
-  厂商 ← 写 按键快捷功能  00 01 01 02 01      1
-  时长                                 600.1s
+  (keepalive round trips)            286
+  vendor ← read key shortcut function  01 01 01 02 28  5
+  vendor ← read key shortcut function  02 01 01 02 29  5
+  vendor ← read key shortcut function  03 01 01 02 46  5
+  vendor ← read key shortcut function  04 01 01 02 4f  5
+  vendor ← read key shortcut function  05 01 01 02 2a  5
+  vendor ← read key shortcut function  00 01 01 02 68  4
+  vendor ← read key shortcut function  00 01 01 02 01  3
+  vendor → notice/heartbeat ctr=2130807098827  1
+  key unknown 0x68                   1
+  vendor ← write key shortcut function  00 01 01 02 01  1
+  duration                           600.1s
 
-   事件已写入 /tmp/vibekey-events.log
+   Events written to /tmp/vibekey-events.log

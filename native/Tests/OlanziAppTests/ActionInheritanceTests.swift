@@ -5,7 +5,7 @@ import OlanziCore
 @MainActor
 final class ActionInheritanceTests: XCTestCase {
     private func model() -> AppModel {
-        let model = AppModel(demo: true, language: .simplifiedChinese)
+        let model = AppModel(demo: true)
         var map = HostKeymap.defaultKeymap
         map.controls[0] = ControlActionMap(
             index: 0, press: [KeyEntry(code: 0x04)], doublePress: [KeyEntry(code: 0x05)],

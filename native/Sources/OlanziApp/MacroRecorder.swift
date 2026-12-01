@@ -2,7 +2,7 @@ import AppKit
 import Combine
 import OlanziCore
 
-/// 只在用户主动录制时拦截当前窗口的本地事件；停止后保留已完成步骤供用户确认。
+/// Intercepts local events in the current window only while the user is recording. After stopping, recorded steps are kept for the user to confirm.
 @MainActor
 final class MacroRecorder: ObservableObject {
     @Published private(set) var isRecording = false
@@ -29,7 +29,7 @@ final class MacroRecorder: ObservableObject {
         error = nil
         guard let window, window.isKeyWindow, NSApp.isActive else {
             session.stop()
-            error = "录制已暂停，请重新录制。"
+            error = "Recording paused. Record again to continue."
             return
         }
         self.window = window
@@ -49,7 +49,7 @@ final class MacroRecorder: ObservableObject {
                 }
             })
         }
-        // Command 组合可能漏掉修饰键松开事件；补查聚合状态，不由 function 位猜测物理 Fn。
+        // Command combos can drop modifier key-up events; recheck the aggregate state, and don't infer the physical Fn key from the function flag.
         let timer = Timer(timeInterval: 0.05, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.refreshModifierRelease() }
         }
@@ -97,7 +97,7 @@ final class MacroRecorder: ObservableObject {
         default: break
         }
         synchronize()
-        // 包括 Command-Q、Return、Esc 都进入录制，不交给菜单、文本框或默认按钮。
+        // Command-Q, Return and Esc are all recorded too, not passed to menus, text fields or the default button.
         return nil
     }
 

@@ -19,7 +19,7 @@ final class VendorKeyTests: XCTestCase {
                 bridge.synchronize(configuration: configuration, connected: true, online: true)
                 let transport = MacHIDTransport()
                 transport.onKeyEvent = { bridge.receive($0) }
-                // 从解码后的设备帧经过手势识别及按键发布，验证不会被合并或去重。
+                // From decoded device frames through gesture recognition and key posting, verify nothing is merged or deduplicated.
                 for click in 0..<5 {
                     time = Double(click) * 0.08
                     transport.receiveDecodedFrame([0x8b, 0x10, 0, 1, UInt8(index)])
@@ -43,7 +43,7 @@ final class VendorKeyTests: XCTestCase {
         var outputs: [Bool] = []
         let bridge = VendorKeyBridge(permissions: { (true, true) }, prepare: {
             preparations += 1
-            if !monitorReady { throw DeviceProtocolError.message("Fn 监听不可用") }
+            if !monitorReady { throw DeviceProtocolError.message("Fn monitor unavailable") }
         }, now: { time }, emit: { _, down, _ in
             XCTAssertTrue(monitorReady)
             XCTAssertGreaterThan(preparations, 0)
@@ -51,7 +51,7 @@ final class VendorKeyTests: XCTestCase {
         })
         bridge.synchronize(configuration: .defaultKeymap, connected: true, online: true)
         XCTAssertFalse(bridge.status.active)
-        XCTAssertTrue(bridge.status.error?.contains("Fn 监听不可用") == true)
+        XCTAssertTrue(bridge.status.error?.contains("Fn monitor unavailable") == true)
         bridge.receive(.init(index: 0, pressed: true))
         bridge.receive(.init(index: 0, pressed: false))
         XCTAssertTrue(outputs.isEmpty)
@@ -74,20 +74,20 @@ final class VendorKeyTests: XCTestCase {
         var input: Bool? = nil
         var accessibility = false
         let bridge = VendorKeyBridge(permissions: { (input, accessibility) }, emit: { _, _, _ in
-            XCTFail("权限和配置就绪前不得注入按键")
+            XCTFail("No keys may be injected before permissions and configuration are ready")
         })
         for connected in [false, true] {
             bridge.synchronize(configuration: nil, connected: connected, online: connected)
             XCTAssertFalse(bridge.status.enabled)
             XCTAssertFalse(bridge.status.active)
-            XCTAssertTrue(bridge.status.error?.contains("输入监控与辅助功能") == true)
+            XCTAssertTrue(bridge.status.error?.contains("Input Monitoring and Accessibility") == true)
             XCTAssertEqual(bridge.status.missingPermissions, [.inputMonitoring, .accessibility])
         }
         input = true
         bridge.refreshPermissions()
         XCTAssertEqual(bridge.status.missingPermissions, [.accessibility])
-        XCTAssertTrue(bridge.status.error?.contains("辅助功能") == true)
-        XCTAssertFalse(bridge.status.error?.contains("输入监控") == true)
+        XCTAssertTrue(bridge.status.error?.contains("Accessibility") == true)
+        XCTAssertFalse(bridge.status.error?.contains("Input Monitoring") == true)
         accessibility = true
         bridge.refreshPermissions()
         XCTAssertTrue(bridge.status.missingPermissions.isEmpty)
@@ -113,7 +113,7 @@ final class VendorKeyTests: XCTestCase {
         var ups = 0
         let bridge = VendorKeyBridge(permissions: { (true, true) }, emit: { _, down, _ in
             if down { downs += 1 }
-            else if failures > 0 { failures -= 1; throw DeviceProtocolError.message("暂时失败") }
+            else if failures > 0 { failures -= 1; throw DeviceProtocolError.message("Temporary failure") }
             else { ups += 1 }
         })
         bridge.synchronize(bindings: bindings([1, 0x28, 0x29, 0x46, 0x4f, 0x2a]), connected: true, online: true)
@@ -214,7 +214,7 @@ final class VendorKeyTests: XCTestCase {
         XCTAssertFalse(bridge.status.active)
         XCTAssertFalse(bridge.status.pressed)
         XCTAssertEqual(posts.filter { !$0.1 }.map(\.0).sorted(), [1, 0x28])
-        XCTAssertTrue(bridge.status.error?.contains("辅助功能") == true)
+        XCTAssertTrue(bridge.status.error?.contains("Accessibility") == true)
         granted = true
         bridge.refreshPermissions()
         bridge.receive(.init(index: 0, pressed: true))
@@ -229,7 +229,7 @@ final class VendorKeyTests: XCTestCase {
         let bridge = VendorKeyBridge(permissions: { (true, true) }, emit: { _, down, _ in
             if !down {
                 releases += 1
-                if !failed { failed = true; throw DeviceProtocolError.message("暂时不能释放") }
+                if !failed { failed = true; throw DeviceProtocolError.message("Temporarily cannot release") }
             }
         })
         bridge.synchronize(bindings: bindings([1]), connected: true, online: true)
@@ -321,11 +321,11 @@ final class VendorKeyTests: XCTestCase {
             if entries.contains(where: { $0.code == 0x0C }) {
                 if down && failDown {
                     failDown = false
-                    throw DeviceProtocolError.message("组合键部分发布失败")
+                    throw DeviceProtocolError.message("Key combination partly failed to post")
                 }
                 if !down && releaseFailures > 0 {
                     releaseFailures -= 1
-                    throw DeviceProtocolError.message("组合键释放暂时失败")
+                    throw DeviceProtocolError.message("Key combination release temporarily failed")
                 }
             }
         })
@@ -334,7 +334,7 @@ final class VendorKeyTests: XCTestCase {
         bridge.receive(.init(index: 1, pressed: true))
         time = 0.5
         bridge.pump()
-        // 部分 down 失败后的补 up 与同一 pulse 的 end 都可能失败，下一次 pump 继续释放。
+        // After a partial down failure, both the compensating up and the same pulse's end may fail; the next pump keeps releasing.
         XCTAssertNotNil(bridge.status.error)
         XCTAssertTrue(bridge.status.pressed)
         bridge.pump()

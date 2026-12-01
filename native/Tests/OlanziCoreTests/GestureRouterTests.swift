@@ -41,7 +41,7 @@ final class GestureRouterTests: XCTestCase {
         for index in 0..<4 {
             var router = GestureRouter()
             _ = router.configure(map())
-            // 每次间隔都小于双击窗口，仍须逐次按下和释放单击动作。
+            // Every gap is shorter than the double-press window, yet each single-press action must still press and release in turn.
             for click in 0..<5 {
                 let time = Double(click) * 0.08
                 XCTAssertEqual(router.receive(down(index), at: time),
@@ -227,6 +227,43 @@ final class GestureRouterTests: XCTestCase {
         transport.receiveDecodedFrame([0x8b, 0x10, 0, 0, 0])
         XCTAssertEqual(actions.map(\.1), [true, false])
     }
+    func testNewActionsWaitUntilTheHeldControlIsReleased() {
+        var time = 0.0
+        var actions: [(UInt8, Bool)] = []
+        let bridge = VendorKeyBridge(permissions: { (true, true) }, now: { time }, emit: { entries, down, _ in
+            actions += entries.map { ($0.code, down) }
+        })
+        let original = HostKeymap.defaultKeymap
+        var other = original
+        other.controls[2].press = [KeyEntry(code: 0x04)]
+        bridge.synchronize(configuration: original, connected: true, online: true)
+        bridge.receive(.init(index: 2, pressed: true))
+        bridge.synchronize(configuration: other, connected: true, online: true, waitForIdle: true)
+        XCTAssertEqual(bridge.activeConfiguration, original)
+        time = 0.1
+        bridge.receive(.init(index: 2, pressed: false))
+        bridge.pump()
+        XCTAssertEqual(bridge.activeConfiguration, other)
+        time = 1
+        bridge.receive(.init(index: 2, pressed: true))
+        bridge.receive(.init(index: 2, pressed: false))
+        XCTAssertEqual(actions.map(\.0), [0x29, 0x29, 0x04, 0x04])
+    }
+
+    func testPausedBridgeIgnoresControlsAndStaysActive() {
+        var actions: [UInt8] = []
+        let bridge = VendorKeyBridge(permissions: { (true, true) }, now: { 0 }, emit: { entries, _, _ in actions += entries.map(\.code) })
+        bridge.synchronize(configuration: .defaultKeymap, connected: true, online: true)
+        bridge.paused = true
+        bridge.receive(.init(index: 2, pressed: true))
+        bridge.receive(.init(index: 2, pressed: false))
+        XCTAssertTrue(actions.isEmpty)
+        XCTAssertTrue(bridge.status.active)
+        bridge.paused = false
+        bridge.receive(.init(index: 2, pressed: true))
+        XCTAssertEqual(actions, [0x29])
+    }
+
     func testTapLongPressPulsesOnceAndIgnoresTimersDuplicatesAndRelease() {
         for index in 0..<4 {
             var router = GestureRouter()

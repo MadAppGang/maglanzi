@@ -1,7 +1,7 @@
 import AppKit
 import Foundation
 
-/// 主线程仅更新启动结果；设备线程查询结果，不等待信号量、不阻塞心跳。
+/// The main thread only updates launch results; the device thread queries them without waiting on a semaphore or blocking the heartbeat.
 final class ApplicationActivation: @unchecked Sendable {
     enum State { case pending, launched, failed, cancelled }
     private let lock = NSLock()
@@ -46,7 +46,7 @@ struct ApplicationLauncher {
     })
 }
 
-/// 所有步骤在设备线程分次推进；同一控件最多一个动作，全局最多八个动作。
+/// All steps advance on the device thread; at most one action per control and eight overall.
 final class HostActionRunner {
     static let keyboardOwner = -1
     private struct Work { let index: Int; var steps: [MacroStep] }
@@ -75,10 +75,13 @@ final class HostActionRunner {
         case .macro(let sequence): steps = sequence
         case .library: throw HostActionError.missingLibraryAction
         case .momentaryLayer: throw HostKeymapError.invalidLayerAction
+        case .script, .shortcut, .combo, .dictation: throw HostActionError.invalidLibraryAction
         }
         queue.append(Work(index: index, steps: steps))
         return true
     }
+
+    var isIdle: Bool { waiting == nil && current == nil && queue.isEmpty }
 
     func cancel() {
         if case .application(_, let activation, _) = waiting { activation.cancel() }
@@ -92,7 +95,7 @@ final class HostActionRunner {
         do {
             try advance(at: now, press: press, release: release)
         } catch {
-            // 发键失败或用户切走前台后，不能继续运行积压动作。
+            // After a key send fails or the user switches apps, queued actions must not keep running.
             cancel()
             try? release()
             throw error
@@ -100,7 +103,7 @@ final class HostActionRunner {
     }
 
     private func advance(at now: TimeInterval, press: ([KeyEntry]) throws -> Void, release: () throws -> Void) throws {
-        // 等待期间也持续检查；用户切走又切回，不应复活已经失去目标的宏。
+        // Keep checking while waiting; switching away and back must not revive a macro that lost its target.
         if let expectedForeground, !launcher.isFrontmost(expectedForeground) {
             throw HostActionError.foregroundChanged
         }

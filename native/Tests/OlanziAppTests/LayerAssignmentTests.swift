@@ -5,7 +5,7 @@ import OlanziCore
 @MainActor
 final class LayerAssignmentTests: XCTestCase {
     private func model(keymap: HostKeymap = .defaultKeymap) -> AppModel {
-        let model = AppModel(demo: true, language: .simplifiedChinese)
+        let model = AppModel(demo: true)
         var snapshot = DeviceSnapshot()
         snapshot.demo = true
         snapshot.hostKeymap = keymap
@@ -63,7 +63,7 @@ final class LayerAssignmentTests: XCTestCase {
         XCTAssertEqual(model.control(0), base)
     }
 
-    func testMomentaryLayerAssignmentClearsDoublePressAndPreservesExistingLongPress() async throws {
+    func testLayerAssignmentPreservesDoubleAndLongPress() async throws {
         let model = model()
         let longAction: HostAction = .macro([.keyboard([KeyEntry(code: 0x05)])])
         XCTAssertTrue(model.assign([KeyEntry(code: 0x04)], gesture: .doublePress))
@@ -74,8 +74,7 @@ final class LayerAssignmentTests: XCTestCase {
         let control = try XCTUnwrap(model.control(0))
         XCTAssertEqual(control.effectivePress, .momentaryLayer(1))
         XCTAssertTrue(control.press.isEmpty)
-        XCTAssertNil(control.doublePress)
-        XCTAssertNil(control.doublePressAction)
+        XCTAssertEqual(control.doublePress, [KeyEntry(code: 0x04)])
         XCTAssertNil(control.longPress)
         XCTAssertEqual(control.longPressAction, longAction)
         XCTAssertEqual(control.longPressBehavior, .burst)
@@ -160,9 +159,9 @@ final class LayerAssignmentTests: XCTestCase {
                 XCTAssertEqual(model.draft, original)
             }
         }
-        XCTAssertFalse(model.assignAction(.momentaryLayer(1), gesture: .doublePress))
-        XCTAssertEqual(model.draft, original)
         XCTAssertNotNil(model.notice)
+        XCTAssertTrue(model.assignAction(.momentaryLayer(1), gesture: .doublePress))
+        XCTAssertNoThrow(try XCTUnwrap(model.draft).validate())
     }
 
     func testFixedLayersCanBeSelectedWithoutCreatingDraftAndAcceptMomentaryLayerThree() async throws {
@@ -267,5 +266,44 @@ final class LayerAssignmentTests: XCTestCase {
         XCTAssertEqual(model.control(0), HostKeymap.defaultKeymap.control(index: 0, layer: 0))
         XCTAssertNil(model.draft)
         XCTAssertNil(model.submittedID)
+    }
+}
+
+@MainActor
+final class AppProfileEditingTests: XCTestCase {
+    func testEditsOfAProfileAreSavedToThatProfileOnly() throws {
+        let model = AppModel(demo: true)
+        var other = HostKeymap.defaultKeymap
+        other.controls[1].press = [KeyEntry(code: 0x05)]
+        let profile = AppProfile(name: "Editor", apps: [ProfileApp(bundleIdentifier: "com.apple.TextEdit", name: "TextEdit")], keymap: other)
+        var snapshot = DeviceSnapshot()
+        snapshot.demo = true
+        snapshot.hostKeymap = .defaultKeymap
+        snapshot.appProfiles = [profile]
+        model.receive(snapshot)
+        XCTAssertEqual(model.keymap, .defaultKeymap)
+        model.editProfile(profile.id)
+        XCTAssertEqual(model.keymap, other)
+        XCTAssertTrue(model.assign([KeyEntry(code: 0x06)], index: 0))
+        // Unsaved edits keep the editor on this profile.
+        XCTAssertFalse(model.canChangeProfiles)
+        model.editProfile(nil)
+        XCTAssertEqual(model.editingProfile, profile.id)
+        let edited = try XCTUnwrap(model.keymap)
+        model.apply()
+        let requestID = try XCTUnwrap(model.submittedID)
+        var saved = profile
+        saved.keymap = edited
+        snapshot.appProfiles = [saved]
+        snapshot.hostSaveResult = HostSaveResult(requestID: requestID)
+        model.receive(snapshot)
+        XCTAssertFalse(model.hasDraft)
+        XCTAssertEqual(model.keymap, edited)
+        XCTAssertEqual(model.device.hostKeymap, .defaultKeymap)
+        // A profile deleted elsewhere returns the editor to the default actions.
+        snapshot.appProfiles = []
+        model.receive(snapshot)
+        XCTAssertNil(model.editingProfile)
+        XCTAssertEqual(model.keymap, .defaultKeymap)
     }
 }

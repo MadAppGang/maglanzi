@@ -1,6 +1,6 @@
 import Foundation
 
-/// 连续录制状态只接收调用者提供的事件；不监听键盘，不发送事件，也不访问系统时钟。
+/// Continuous recording state takes only events from the caller; it never listens to the keyboard, sends events or reads the system clock.
 public struct MacroRecordingSession {
     public private(set) var steps: [MacroStep] = []
     public private(set) var isRecording = true
@@ -28,7 +28,7 @@ public struct MacroRecordingSession {
         receive(at: time) { try $0.receiveFlagsChanged(keyCode: keyCode, flags: flags) }
     }
 
-    /// 手动停止或离开界面时，只舍弃当前尚未完全松开的组合。
+    /// On manual stop or leaving the screen, discard only the combination not yet fully released.
     public mutating func stop() {
         isRecording = false
         chord = ShortcutRecordingSession()
@@ -37,7 +37,7 @@ public struct MacroRecordingSession {
 
     public mutating func interrupt() {
         guard isRecording else { return }
-        fail("录制因窗口失去焦点而停止，已完成的步骤已保留。")
+        fail("Recording stopped because the window lost focus. Completed steps were kept.")
     }
 
     private mutating func fail(_ message: String) {
@@ -48,35 +48,35 @@ public struct MacroRecordingSession {
     private mutating func receive(at time: TimeInterval,
                                    _ update: (inout ShortcutRecordingSession) throws -> Void) {
         guard isRecording else { return }
-        guard time.isFinite else { fail("录制时间无效，已停止并保留完成的步骤。"); return }
+        guard time.isFinite else { fail("Invalid recording time. Recording stopped and completed steps were kept."); return }
         var next = chord
         do { try update(&next) }
         catch { fail(error.localizedDescription); return }
         if chord.candidate.isEmpty && !next.candidate.isEmpty {
-            // 等待从上一组完全松开到下一组首次按下；首组不记录启动等待。
+            // Wait from the full release of the previous group to the first press of the next; the first group records no start delay.
             if recordDelays, let previousRelease {
                 let interval = max(0, time - previousRelease)
                 guard interval <= 10 else {
-                    fail("两次按键的间隔超过 10 秒，录制已停止；已完成的步骤已保留。")
+                    fail("The gap between keys exceeded 10 seconds. Recording stopped and completed steps were kept.")
                     return
                 }
-                // 使用毫秒精度，保证录制结果能导出为 QMK wait_ms；短于 50 ms 的间隔省略。
+                // Millisecond precision so the recording exports as QMK wait_ms; gaps under 50 ms are dropped.
                 pendingDelay = interval >= 0.05 ? (interval * 1000).rounded() / 1000 : nil
             }
             let required = pendingDelay == nil ? 1 : 2
             guard steps.count + required <= 32 else {
-                fail("宏最多包含 32 个步骤，剩余空间不足以记录下一组按键和间隔。")
+                fail("The 32-step limit leaves insufficient space for the next shortcut and delay.")
                 return
             }
         }
         chord = next
         guard chord.isComplete else { return }
-        // keyboard 和它前面的 delay 一起提交，未完成的组合永远不留下孤立 delay。
+        // A keyboard step is committed together with its preceding delay, so an unfinished combination never leaves an orphan delay.
         if let pendingDelay { steps.append(.delay(pendingDelay)) }
         steps.append(.keyboard(chord.candidate))
         previousRelease = time
         self.pendingDelay = nil
         chord = ShortcutRecordingSession()
-        if steps.count == 32 { fail("已达到 32 个步骤，录制已停止。") }
+        if steps.count == 32 { fail("The 32-step limit was reached. Recording stopped.") }
     }
 }

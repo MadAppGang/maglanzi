@@ -8,7 +8,7 @@ final class ActionLibraryTests: XCTestCase {
     private var macro: HostAction { .macro([.keyboard([KeyEntry(code: 0x04)])]) }
 
     private func model() -> AppModel {
-        let model = AppModel(demo: true, language: .simplifiedChinese)
+        let model = AppModel(demo: true)
         var snapshot = DeviceSnapshot()
         snapshot.demo = true
         snapshot.hostKeymap = .defaultKeymap

@@ -19,7 +19,7 @@ final class LoginItemSettings: ObservableObject {
         refresh()
     }
 
-    // 等待批准仍属于已注册，用户可以直接关闭以撤销注册。
+    // Awaiting approval still counts as registered; the user can turn it off to unregister.
     var isRegistered: Bool { status == .enabled || status == .requiresApproval }
     func refresh() { status = readStatus() }
     func setEnabled(_ enabled: Bool) {
@@ -29,7 +29,7 @@ final class LoginItemSettings: ObservableObject {
         } catch {
             self.error = error.localizedDescription
         }
-        // 无论成功或失败，都以系统实际状态为准。
+        // Whether it succeeds or fails, trust the system's actual status.
         refresh()
     }
 }
@@ -41,24 +41,24 @@ struct LoginItemSettingsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text(model.l("登录时启动")).font(.headline)
+                Text(model.l("Launch at Login")).font(.headline)
                 Spacer()
-                Toggle(model.l("登录时启动"), isOn: Binding(
+                Toggle(model.l("Launch at Login"), isOn: Binding(
                     get: { settings.isRegistered }, set: { settings.setEnabled($0) }))
                     .labelsHidden().toggleStyle(.switch)
                     .disabled(model.demo)
             }
-            Text(model.l("登录 Mac 后在菜单栏运行，不打开主窗口。"))
+            Text(model.l("Run in the menu bar after logging in to your Mac, without opening the main window."))
                 .font(.callout).foregroundStyle(.secondary)
             if settings.status == .requiresApproval {
                 HStack {
-                    Text(model.l("需要在系统设置中允许登录项。"))
+                    Text(model.l("Allow the login item in System Settings."))
                     Spacer()
-                    Button(model.l("打开登录项设置…")) { SMAppService.openSystemSettingsLoginItems() }
+                    Button(model.l("Open Login Items Settings…")) { SMAppService.openSystemSettingsLoginItems() }
                 }.font(.callout)
             }
             if let error = settings.error {
-                Text(model.lf("无法更新登录项：%@", error))
+                Text(model.lf("Could not update the login item: %@", error))
                     .font(.callout).foregroundStyle(.red).textSelection(.enabled)
             }
         }

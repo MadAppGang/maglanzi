@@ -1,7 +1,5 @@
 # 07 · Heartbeat and Sleep Investigation
 
-> 🌐 [中文](07-heartbeat-investigation.zh.md)
->
 > 📚 Docs set: [README](../README.md) · [01 Scope](01-ulanzi-studio-scope.md) · [02 Protocol](02-vibekey-protocol.md) · [03 Tool Manual](03-tool-manual.md) · [04 Methodology](04-methodology.md) · [05 Verification Log](05-verification-log.md) · **07 Heartbeat** · [08 Fn Prototype](08-mac-fn.md) · [09 Native App](09-native-macos.md) · [10 Input Runtime](10-input-runtime.md)
 
 ## 1. What Is Confirmed
@@ -72,7 +70,7 @@ This is a successful short operational check, not an isolated sleep-prevention e
 
 The native fix uses `VendorKeyBridge`: consume these vendor events, translate ordinary keys and Fn through confirmed device bindings, and post at the HID tap using a private CoreGraphics event source. Application-side conversion requires the relevant permissions for all keys, not only Fn. Unknown or multimedia mappings must produce explicit errors rather than guessing keycodes from action numbers. The updated implementation passed 68 automated tests and a signed Release build. Physical end-to-end confirmation covers the Enter and top-key Fn cases below, not every OS action from all six controls.
 
-[CONFIRMED] In the fixed build's physical test, the user confirmed Enter newline and top-key Fn activation of Doubao, reporting `好用！！`. `build/key-bridge-verification.log` records Enter virtual keycode 36 down/up at 17:31:22, followed by Fn virtual keycode 63 down at 17:31:24.285 (flags 545259520) and up at 17:31:25.616 (flags 536870912); the Fn bit was cleared on release. The current log establishes one Fn down/up pair, not two complete trials or verified OS actions for every control. Excerpts are retained in the [vendor key routing record](evidence/2026-09-21-vendor-key-routing.log).
+[CONFIRMED] In the fixed build's physical test, the user confirmed Enter newline and top-key Fn activation of Doubao, reporting "works great!!". `build/key-bridge-verification.log` records Enter virtual keycode 36 down/up at 17:31:22, followed by Fn virtual keycode 63 down at 17:31:24.285 (flags 545259520) and up at 17:31:25.616 (flags 536870912); the Fn bit was cleared on release. The current log establishes one Fn down/up pair, not two complete trials or verified OS actions for every control. Excerpts are retained in the [vendor key routing record](evidence/2026-09-21-vendor-key-routing.log).
 
 The earlier conclusion that keys use standard HID without Studio applies only to the then-observed state without this heartbeat. Presence of the official Studio process is not the only condition: Olanzi sending the same heartbeat also changes the reporting path. Long-term sleep prevention still needs independent measurement; a key-path transition does not establish that sleep is solved.
 

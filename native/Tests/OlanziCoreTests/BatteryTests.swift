@@ -27,16 +27,16 @@ private final class BatteryServiceFixture: DeviceTransport, @unchecked Sendable 
     func readKey(index: Int) throws -> KeyBinding {
         KeyBinding(index: index, entries: [KeyEntry(code: DeviceProtocol.defaultCodes[index])])
     }
-    func writeKey(index: Int, code: UInt8) throws { XCTFail("电量测试不得写设备") }
+    func writeKey(index: Int, code: UInt8) throws { XCTFail("Battery tests must not write to the device") }
     func readBattery() throws -> DeviceBattery {
         let fail = lock.withLock { reads += 1; return failure }
         onPump?()
         if fail {
-            // 查询等待仍接收厂商 Fn 上下沿，不把遥测失败当作设备离线。
+            // While waiting for the query, vendor Fn edges are still received; a telemetry failure is not treated as the device being offline.
             onKeyEvent?(VendorKeyEvent(index: 0, pressed: true))
             onPump?()
             onKeyEvent?(VendorKeyEvent(index: 0, pressed: false))
-            throw DeviceProtocolError.message("电量超时测试")
+            throw DeviceProtocolError.message("Battery timeout test")
         }
         return DeviceBattery(millivolts: 3318, percentage: 10, isCharging: true)
     }
@@ -63,13 +63,13 @@ final class BatteryTests: XCTestCase {
         let transport = BatteryServiceFixture()
         let snapshots = BatterySnapshots()
         let service = NativeDeviceService(demo: false, transportFactory: { transport },
-            loadHostKeymap: { .defaultKeymap }, saveHostKeymap: { _ in XCTFail("电量读取不得保存配置") },
+            loadHostKeymap: { .defaultKeymap }, saveHostKeymap: { _ in XCTFail("Reading the battery must not save configuration") },
             bridgeFactory: {
                 VendorKeyBridge(permissions: { (true, true) }, emit: { _, _, _ in transport.recordPost() })
             }, batteryClock: { transport.clock }, onChange: { snapshots.append($0) })
         service.start()
         defer {
-            let stopped = expectation(description: "电量服务结束")
+            let stopped = expectation(description: "Battery service stopped")
             service.stop { stopped.fulfill() }
             wait(for: [stopped], timeout: 2)
         }

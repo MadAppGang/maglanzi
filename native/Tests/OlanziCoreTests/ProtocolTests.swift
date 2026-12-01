@@ -96,7 +96,7 @@ final class ProtocolTests: XCTestCase {
         XCTAssertNil(transport.lastHeartbeat)
         XCTAssertFalse(transport.heartbeatEnabled)
 
-        // 无需打开真实设备也可验证原生 transport 不继承旧开关。
+        // Verifies without opening the real device that the native transport does not inherit the old switch.
         let native = MacHIDTransport()
         XCTAssertFalse(native.heartbeatEnabled)
         native.heartbeatEnabled = true
@@ -124,18 +124,18 @@ private final class FakeTransport: DeviceTransport {
     func pump(for duration: TimeInterval) throws {
         mainThreadCalls.append(Thread.isMainThread)
         pumpCount += 1
-        if disconnectOnSecondPump && pumpCount == 2 { throw DeviceProtocolError.message("测试接收器断开") }
+        if disconnectOnSecondPump && pumpCount == 2 { throw DeviceProtocolError.message("Test receiver disconnected") }
     }
     func queryOnline() throws -> Bool {
         mainThreadCalls.append(Thread.isMainThread)
         queryCount += 1
-        if failSecondQuery && queryCount == 2 { throw DeviceProtocolError.message("测试在线查询超时") }
+        if failSecondQuery && queryCount == 2 { throw DeviceProtocolError.message("Test online query timed out") }
         return true
     }
     func readKey(index: Int) throws -> KeyBinding { mainThreadCalls.append(Thread.isMainThread); return keys[index] }
     func writeKey(index: Int, code: UInt8) throws {
         mainThreadCalls.append(Thread.isMainThread)
-        if index == failWriteIndex { throw DeviceProtocolError.message("测试写入失败") }
+        if index == failWriteIndex { throw DeviceProtocolError.message("Test write failed") }
         writes.append(index)
         keys[index] = KeyBinding(index: index, entries: [KeyEntry(code: code)])
     }
@@ -158,7 +158,7 @@ private final class HeartbeatSamples: @unchecked Sendable {
 
 final class NativeServiceTests: XCTestCase {
     func testHeartbeatAdvancesWithoutWindowOrUIRequests() {
-        let heartbeats = expectation(description: "没有窗口或界面请求时仍持续发送心跳")
+        let heartbeats = expectation(description: "Heartbeats continue with no window or UI request")
         let samples = HeartbeatSamples()
         let service = NativeDeviceService(demo: true) { state in
             guard state.connected, state.heartbeatEnabled, let sent = state.lastHeartbeat else { return }
@@ -166,7 +166,7 @@ final class NativeServiceTests: XCTestCase {
         }
         service.start()
         wait(for: [heartbeats], timeout: 5)
-        let stopped = expectation(description: "明确退出后关闭后台线程")
+        let stopped = expectation(description: "Background thread closes after an explicit exit")
         service.stop { stopped.fulfill() }
         wait(for: [stopped], timeout: 2)
         let timestamps = samples.snapshot
@@ -177,10 +177,10 @@ final class NativeServiceTests: XCTestCase {
     }
 
     func testKeyboardBridgeStaysEnabledForOrdinaryMappingsAndStopsOnDisconnect() {
-        let initial = expectation(description: "出厂 Fn 自动就绪")
-        let removed = expectation(description: "最后一个 Fn 改走后普通键仍需转换")
-        let assigned = expectation(description: "另一控件分配 Fn 后自动启用")
-        let disconnected = expectation(description: "断开后不保留 Fn 状态")
+        let initial = expectation(description: "Factory Fn is ready automatically")
+        let removed = expectation(description: "Ordinary keys still need translation after the last Fn is reassigned")
+        let assigned = expectation(description: "Enabled automatically after another control is assigned Fn")
+        let disconnected = expectation(description: "Fn state is not kept after disconnect")
         for item in [initial, removed, assigned, disconnected] { item.assertForOverFulfill = false }
         let transport = FakeTransport()
         let service = NativeDeviceService(demo: true, transportFactory: { transport }) { state in
@@ -204,14 +204,14 @@ final class NativeServiceTests: XCTestCase {
         wait(for: [assigned], timeout: 2)
         service.disconnect()
         wait(for: [disconnected], timeout: 2)
-        let stopped = expectation(description: "安全退出")
+        let stopped = expectation(description: "Clean exit")
         service.stop { stopped.fulfill() }
         wait(for: [stopped], timeout: 2)
     }
 
     func testPartiallyAppliedFnMappingUsesActualReadback() {
-        let ready = expectation(description: "启动时普通键转换就绪")
-        let partial = expectation(description: "部分写入成功的 Fn 仍自动启用")
+        let ready = expectation(description: "Ordinary key translation is ready at startup")
+        let partial = expectation(description: "Fn from a partly successful write is still enabled automatically")
         ready.assertForOverFulfill = false
         partial.assertForOverFulfill = false
         let transport = FakeTransport()
@@ -220,7 +220,7 @@ final class NativeServiceTests: XCTestCase {
         let service = NativeDeviceService(demo: true, transportFactory: { transport }) { state in
             guard !state.busy, state.keys.count == 6 else { return }
             if state.keys[0].code == 0x68, state.fn.enabled { ready.fulfill() }
-            if state.keys[0].code == 1, state.fn.enabled, state.error?.contains("部分改动") == true { partial.fulfill() }
+            if state.keys[0].code == 1, state.fn.enabled, state.error?.contains("Some changes may already have taken effect") == true { partial.fulfill() }
         }
         service.start()
         wait(for: [ready], timeout: 2)
@@ -228,48 +228,48 @@ final class NativeServiceTests: XCTestCase {
             KeyBinding(index: 0, entries: [KeyEntry(code: 0x68)]),
             KeyBinding(index: 1, entries: [KeyEntry(code: 0x28)])])
         wait(for: [partial], timeout: 2)
-        let stopped = expectation(description: "安全退出")
+        let stopped = expectation(description: "Clean exit")
         service.stop { stopped.fulfill() }
         wait(for: [stopped], timeout: 2)
         XCTAssertEqual(transport.writes, [0])
     }
 
     func testConnectQueryTimeoutClearsOldOnlineStateAndPausesHeartbeat() {
-        let ready = expectation(description: "设备在线")
-        let unknown = expectation(description: "状态未知时暂停心跳，保留只读连接")
+        let ready = expectation(description: "Device online")
+        let unknown = expectation(description: "Heartbeat pauses while state is unknown and the read-only connection is kept")
         ready.assertForOverFulfill = false
         unknown.assertForOverFulfill = false
         let transport = FakeTransport()
         transport.failSecondQuery = true
         let service = NativeDeviceService(demo: true, transportFactory: { transport }) { state in
             if state.online == true, state.keys.count == 6 { ready.fulfill() }
-            if !state.busy, state.error?.contains("在线查询超时") == true,
+            if !state.busy, state.error?.contains("online query timed out") == true,
                state.online == nil, state.connected, !state.heartbeatEnabled { unknown.fulfill() }
         }
         service.start()
         wait(for: [ready], timeout: 2)
         service.connect()
         wait(for: [unknown], timeout: 2)
-        let stopped = expectation(description: "安全关闭")
+        let stopped = expectation(description: "Clean shutdown")
         service.stop { stopped.fulfill() }
         wait(for: [stopped], timeout: 2)
         XCTAssertEqual(transport.openCount, 1)
     }
 
     func testUSBRemovalReconnectsAutomatically() {
-        let lost = expectation(description: "收到断开状态")
-        let restored = expectation(description: "自动重连并回读")
+        let lost = expectation(description: "Disconnected state received")
+        let restored = expectation(description: "Reconnects and reads back automatically")
         lost.assertForOverFulfill = false
         restored.assertForOverFulfill = false
         let transport = FakeTransport()
         transport.disconnectOnSecondPump = true
         let service = NativeDeviceService(demo: true, transportFactory: { transport }) { state in
-            if !state.connected, state.error?.contains("接收器断开") == true { lost.fulfill() }
+            if !state.connected, state.error?.contains("receiver disconnected") == true { lost.fulfill() }
             if state.connected, state.online == true, state.keys.count == 6 { restored.fulfill() }
         }
         service.start()
         wait(for: [lost, restored], timeout: 4, enforceOrder: true)
-        let stopped = expectation(description: "安全关闭")
+        let stopped = expectation(description: "Clean shutdown")
         service.stop { stopped.fulfill() }
         wait(for: [stopped], timeout: 2)
         XCTAssertEqual(transport.openCount, 2)
@@ -277,21 +277,21 @@ final class NativeServiceTests: XCTestCase {
     }
 
     func testOptimisticConflictMakesNoWritesAndClosesOnWorkerThread() {
-        let ready = expectation(description: "设备已读回")
-        let conflict = expectation(description: "拒绝覆盖外部修改")
+        let ready = expectation(description: "Device read back")
+        let conflict = expectation(description: "Refuses to overwrite external changes")
         ready.assertForOverFulfill = false
         conflict.assertForOverFulfill = false
         let transport = FakeTransport()
         let service = NativeDeviceService(demo: true, transportFactory: { transport }) { state in
             if state.online == true, state.keys.count == 6 { ready.fulfill() }
-            if state.error?.contains("其他程序") == true, !state.busy { conflict.fulfill() }
+            if state.error?.contains("Another app changed") == true, !state.busy { conflict.fulfill() }
         }
         service.start()
         wait(for: [ready], timeout: 2)
         service.apply(changes: [KeyChange(index: 0, code: 0x69)],
                       expected: [KeyBinding(index: 0, entries: [KeyEntry(code: 0x68)])])
         wait(for: [conflict], timeout: 2)
-        let stopped = expectation(description: "安全关闭")
+        let stopped = expectation(description: "Clean shutdown")
         service.stop { stopped.fulfill() }
         wait(for: [stopped], timeout: 2)
         XCTAssertTrue(transport.writes.isEmpty)
@@ -300,8 +300,8 @@ final class NativeServiceTests: XCTestCase {
     }
 
     func testApplyReadsBackAndReturnsCompleteSixKeys() {
-        let ready = expectation(description: "设备已读回")
-        let applied = expectation(description: "更新成功且完整回读")
+        let ready = expectation(description: "Device read back")
+        let applied = expectation(description: "Update succeeds with a full readback")
         ready.assertForOverFulfill = false
         applied.assertForOverFulfill = false
         let transport = FakeTransport()
@@ -314,15 +314,15 @@ final class NativeServiceTests: XCTestCase {
         service.apply(changes: [KeyChange(index: 0, code: 0x69)],
                       expected: [KeyBinding(index: 0, entries: [KeyEntry(code: 1)])])
         wait(for: [applied], timeout: 2)
-        let stopped = expectation(description: "安全关闭")
+        let stopped = expectation(description: "Clean shutdown")
         service.stop { stopped.fulfill() }
         wait(for: [stopped], timeout: 2)
         XCTAssertEqual(transport.writes, [0])
     }
 
     func testPartialWriteShowsReadbackWithoutAutomaticRollback() {
-        let ready = expectation(description: "设备已读回")
-        let partial = expectation(description: "保留部分写入证据")
+        let ready = expectation(description: "Device read back")
+        let partial = expectation(description: "Evidence of a partial write is kept")
         ready.assertForOverFulfill = false
         partial.assertForOverFulfill = false
         let transport = FakeTransport()
@@ -330,14 +330,14 @@ final class NativeServiceTests: XCTestCase {
         let service = NativeDeviceService(demo: true, transportFactory: { transport }) { state in
             if state.online == true, state.keys.count == 6 { ready.fulfill() }
             if state.keys.count == 6, state.keys[0].code == 0x69, state.keys[1].code == 0x28,
-               state.error?.contains("部分改动") == true, !state.busy { partial.fulfill() }
+               state.error?.contains("Some changes may already have taken effect") == true, !state.busy { partial.fulfill() }
         }
         service.start()
         wait(for: [ready], timeout: 2)
         service.apply(changes: [KeyChange(index: 0, code: 0x69), KeyChange(index: 1, code: 0x68)], expected: [
             KeyBinding(index: 0, entries: [KeyEntry(code: 1)]), KeyBinding(index: 1, entries: [KeyEntry(code: 0x28)])])
         wait(for: [partial], timeout: 2)
-        let stopped = expectation(description: "安全关闭")
+        let stopped = expectation(description: "Clean shutdown")
         service.stop { stopped.fulfill() }
         wait(for: [stopped], timeout: 2)
         XCTAssertEqual(transport.writes, [0])

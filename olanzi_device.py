@@ -1,4 +1,4 @@
-"""Vibe Key 的串行设备控制；只开放已验证的按键配置命令。"""
+"""Serial device control for the Vibe Key; only exposes the verified key-configuration commands."""
 from __future__ import annotations
 
 import copy
@@ -25,7 +25,7 @@ class DeviceError(Exception):
 
 
 def matches_reply(frame, access, index):
-    """完整匹配命令、组、操作码、访问类型和控件，忽略无关通知。"""
+    """Match command, group, opcode, access type and control exactly; ignore unrelated notifications."""
     return (len(frame) >= 5 and frame[0] & 0x1F == 1
             and frame[1] == 6 and frame[2] == 0x50
             and frame[3] == access and frame[4] == index)
@@ -33,15 +33,15 @@ def matches_reply(frame, access, index):
 
 def parse_entries(frame):
     if len(frame) < 7 or frame[5] != 1:
-        raise DeviceError("按键配置回复格式无效，请重新连接。")
+        raise DeviceError("Invalid key-configuration reply format; please reconnect.")
     count = frame[6]
     if count > 24 or 7 + count * 2 > len(frame):
-        raise DeviceError("收到不完整的按键配置回复。")
+        raise DeviceError("Received an incomplete key-configuration reply.")
     return [[frame[7 + i * 2], frame[8 + i * 2]] for i in range(count)]
 
 
 class MacHIDTransport:
-    """所有 IOKit 与 CoreFoundation 调用均由同一个工作线程执行。"""
+    """All IOKit and CoreFoundation calls run on the same worker thread."""
     def __init__(self):
         self.api = None
         self.dev = None
@@ -55,7 +55,7 @@ class MacHIDTransport:
 
     def open(self):
         if sys.platform != "darwin":
-            raise DeviceError("真实设备连接需要 macOS；其他系统可使用 --demo 预览。")
+            raise DeviceError("A real device connection requires macOS; other systems can preview with --demo.")
         import vibekey as api
         self.api = api
         api.cf.CFRelease.argtypes = [ctypes.c_void_p]
@@ -66,7 +66,7 @@ class MacHIDTransport:
         api.iok.IOHIDDeviceRegisterRemovalCallback.restype = None
         matching = api.iok.IOServiceMatching(b"IOHIDDevice")
         if not matching:
-            raise DeviceError("无法枚举 HID 设备。")
+            raise DeviceError("Cannot enumerate HID devices.")
         for name, value in (("VendorID", api.VIBE_VID), ("ProductID", api.VIBE_PID)):
             number = api.cfnum(value)
             api.cf.CFDictionarySetValue(matching, api.cfstr(name), number)
@@ -74,7 +74,7 @@ class MacHIDTransport:
         iterator = ctypes.c_uint32()
         rc = api.iok.IOServiceGetMatchingServices(0, matching, ctypes.byref(iterator))
         if rc:
-            raise DeviceError(f"HID 枚举失败：0x{rc & 0xFFFFFFFF:08X}")
+            raise DeviceError(f"HID enumeration failed: 0x{rc & 0xFFFFFFFF:08X}")
         candidates = []
         try:
             while True:
@@ -100,16 +100,16 @@ class MacHIDTransport:
         if len(candidates) != 1:
             for dev in candidates:
                 api.cf.CFRelease(dev)
-            raise DeviceError("请只连接一个 Vibe Key 接收器。" if candidates else
-                              "未找到 Vibe Key，请插入 USB 接收器并打开设备。")
+            raise DeviceError("Connect only one Vibe Key receiver." if candidates else
+                              "Vibe Key not found; plug in the USB receiver and turn the device on.")
         dev = candidates[0]
         rc = api.iok.IOHIDDeviceOpen(dev, 0)
         if rc:
             api.cf.CFRelease(dev)
-            detail = {0xE00002E2: "无权限，请在系统设置的输入监控中授权当前终端并重启终端",
-                      0xE00002C5: "设备被占用，请关闭 Studio 或其他抓包进程"}.get(
-                          rc & 0xFFFFFFFF, "厂商通道打开失败")
-            raise DeviceError(f"{detail}（0x{rc & 0xFFFFFFFF:08X}）。")
+            detail = {0xE00002E2: "Permission denied; grant the current terminal Input Monitoring in System Settings and restart the terminal",
+                      0xE00002C5: "Device is busy; close Studio or other capture processes"}.get(
+                          rc & 0xFFFFFFFF, "Failed to open the vendor channel")
+            raise DeviceError(f"{detail} (0x{rc & 0xFFFFFFFF:08X}).")
         self.dev = dev
         self.removed = False
         self.callback_error = None
@@ -135,7 +135,7 @@ class MacHIDTransport:
     def _on_report(self, _ctx, result, _sender, _rtype, rid, report, length):
         try:
             if result:
-                raise DeviceError(f"读取 HID 报文失败：0x{result & 0xFFFFFFFF:08X}")
+                raise DeviceError(f"Failed to read HID report: 0x{result & 0xFFFFFFFF:08X}")
             if rid != 0x55 or length not in (63, 64):
                 return
             data = bytes(report[:length])
@@ -143,11 +143,11 @@ class MacHIDTransport:
                 if data[0] != 0x55:
                     return
                 data = data[1:]
-            # 末尾不完整的 TEA 分组不能用于解析协议字段。
+            # A trailing incomplete TEA block cannot be used to parse protocol fields.
             self.frames.append(self.api.tea_decrypt(data[:56]))
             self.frames = self.frames[-128:]
         except Exception as exc:
-            self.callback_error = f"HID 回调处理失败：{exc}"
+            self.callback_error = f"HID callback failed: {exc}"
 
     def pump(self, duration=0.01):
         if not self.dev:
@@ -156,7 +156,7 @@ class MacHIDTransport:
         if self.callback_error:
             raise DeviceError(self.callback_error)
         if self.removed:
-            raise DeviceError("USB 接收器已断开，请重新连接。")
+            raise DeviceError("USB receiver disconnected; please reconnect.")
         self.keepalive()
 
     def exchange(self, request, access, index, timeout=1.3):
@@ -165,7 +165,7 @@ class MacHIDTransport:
     def keepalive(self):
         if not self.heartbeat_enabled or time.monotonic() < self.next_heartbeat:
             return
-        # 官方心跳没有已确认的 ACK：只记录成功发送，不据此推断本体在线。
+        # The official heartbeat has no confirmed ACK: only record a successful send; do not infer the device is online from it.
         self._send(STUDIO_HEARTBEAT)
         self.last_heartbeat_sent = time.time()
         self.next_heartbeat = time.monotonic() + 1
@@ -175,12 +175,12 @@ class MacHIDTransport:
                                lambda f: len(f) >= 5 and f[0] & 0x1F == 6
                                and f[1:4] == bytes([3, 0x0A, 0x11]), 0.8)
         if frame[4] not in (0, 1):
-            raise DeviceError("接收器返回未知的设备在线状态。")
+            raise DeviceError("The receiver returned an unknown device online status.")
         return bool(frame[4])
 
     def _exchange(self, request, predicate, timeout):
         if not self.dev:
-            raise DeviceError("设备尚未连接。")
+            raise DeviceError("Device is not connected yet.")
         self.pump()
         self.frames.clear()
         self._send(request)
@@ -191,17 +191,17 @@ class MacHIDTransport:
                 frame = self.frames.pop(0)
                 if predicate(frame):
                     return frame
-        raise DeviceError("设备回复超时，请确认 Vibe Key 已开机，并关闭其他配置工具。")
+        raise DeviceError("Device reply timed out; make sure the Vibe Key is on and close other configuration tools.")
 
     def _send(self, request):
         if not self.dev:
-            raise DeviceError("设备尚未连接。")
+            raise DeviceError("Device is not connected yet.")
         api = self.api
         wire = b"\x55" + api.tea_encrypt(request.ljust(64, b"\0"))[:63]
         buf = (ctypes.c_uint8 * len(wire)).from_buffer_copy(wire)
         rc = api.iok.IOHIDDeviceSetReport(self.dev, 1, 0x55, buf, len(wire))
         if rc:
-            raise DeviceError(f"发送失败：0x{rc & 0xFFFFFFFF:08X}，请检查设备连接。")
+            raise DeviceError(f"Send failed: 0x{rc & 0xFFFFFFFF:08X}; check the device connection.")
 
     def close(self):
         self.heartbeat_enabled = False
@@ -220,7 +220,7 @@ class MacHIDTransport:
 
 
 class DemoTransport:
-    """独立内存中的演示设备，不加载 IOKit，不访问硬件。"""
+    """Standalone in-memory demo device; does not load IOKit or access hardware."""
     def __init__(self):
         self.keys = [[[2, code]] for code in DEFAULT_CODES]
         self.heartbeat_enabled = False
@@ -276,7 +276,7 @@ class DeviceController:
         return copy.deepcopy(self.state)
 
     def _sync_fn(self):
-        # Fn 权限与监听故障独立呈现，不能中断厂商通道及心跳。
+        # Fn permission and listener failures are reported separately and must not interrupt the vendor channel or heartbeat.
         if self.fn_bridge.snapshot()["enabled"] != self.fn_enabled:
             self.fn_bridge.set_enabled(self.fn_enabled)
         self.fn_bridge.synchronize(self.state["connected"], self.state["online"])
@@ -285,13 +285,13 @@ class DeviceController:
     def configure_fn(self, payload):
         if (not isinstance(payload, dict) or set(payload) != {"enabled"}
                 or type(payload["enabled"]) is not bool):
-            raise DeviceError("Fn 设置只接受 enabled 布尔值。", 400)
+            raise DeviceError("Fn settings only accept an enabled boolean.", 400)
         enabled = payload["enabled"]
         if self.save_fn:
             try:
                 self.save_fn(enabled)
             except OSError as exc:
-                raise DeviceError(f"无法保存 Fn 开关，设置尚未改变：{exc}", 500) from exc
+                raise DeviceError(f"Cannot save the Fn switch; the setting is unchanged: {exc}", 500) from exc
         self.settings_error = None
         self.fn_enabled = enabled
         self._sync_fn()
@@ -305,15 +305,15 @@ class DeviceController:
     def _read(self, index):
         frame = self.transport.exchange(bytes([1, 6, 0x50, 1, index]), 0x11, index)
         if not matches_reply(frame, 0x11, index):
-            raise DeviceError("按键配置回复与当前请求不匹配。")
+            raise DeviceError("Key-configuration reply does not match the current request.")
         entries = parse_entries(frame)
         return {"index": index, "entries": entries,
                 "code": entries[0][1] if len(entries) == 1 and entries[0][0] == 2 else None}
 
     def refresh(self):
         if not self.state["connected"]:
-            raise DeviceError("请先连接设备。", 409)
-        # 全部读取成功后才替换快照，避免把半份配置当作成功结果。
+            raise DeviceError("Connect the device first.", 409)
+        # Replace the snapshot only after every read succeeds, so a partial configuration is never treated as success.
         try:
             keys = [self._read(index) for index in range(6)]
         except DeviceError:
@@ -343,7 +343,7 @@ class DeviceController:
             self.state["online"] = None
             raise
         if not self.state["online"]:
-            self.state["error"] = "接收器已连接，但 Vibe Key 本体离线，请打开设备。"
+            self.state["error"] = "The receiver is connected, but the Vibe Key itself is offline; turn the device on."
         elif was_online is not True or not self.state["keys"]:
             self.refresh()
         else:
@@ -360,43 +360,43 @@ class DeviceController:
     @staticmethod
     def validate_apply(payload):
         if not isinstance(payload, dict) or set(payload) != {"changes", "expected"}:
-            raise DeviceError("请求必须包含 changes 和 expected。", 400)
+            raise DeviceError("The request must include changes and expected.", 400)
         changes, expected = payload["changes"], payload["expected"]
         if not isinstance(changes, list) or not 1 <= len(changes) <= 6:
-            raise DeviceError("每次需提交 1–6 个控件。", 400)
+            raise DeviceError("Submit 1–6 controls per request.", 400)
         indices = set()
         for change in changes:
             if (not isinstance(change, dict) or set(change) != {"index", "code"}
                     or type(change["index"]) is not int or change["index"] not in range(6)
                     or type(change["code"]) is not int or change["code"] not in ALLOWED_CODES
                     or change["index"] in indices):
-                raise DeviceError("控件或键码无效，或存在重复控件。", 400)
+                raise DeviceError("Invalid control or key code, or duplicate controls.", 400)
             indices.add(change["index"])
         if not isinstance(expected, list) or len(expected) != len(changes):
-            raise DeviceError("expected 必须包含每个修改控件的原始配置。", 400)
+            raise DeviceError("expected must include the original configuration of every changed control.", 400)
         originals = {}
         for item in expected:
             if (not isinstance(item, dict) or set(item) != {"index", "entries"}
                     or type(item["index"]) is not int or item["index"] not in indices
                     or item["index"] in originals or not isinstance(item["entries"], list)
                     or len(item["entries"]) > 24):
-                raise DeviceError("expected 配置格式无效。", 400)
+                raise DeviceError("Invalid expected configuration format.", 400)
             for entry in item["entries"]:
                 if (not isinstance(entry, list) or len(entry) != 2
                         or any(type(value) is not int or not 0 <= value <= 255 for value in entry)):
-                    raise DeviceError("expected 键码格式无效。", 400)
+                    raise DeviceError("Invalid expected key code format.", 400)
             originals[item["index"]] = item["entries"]
         return changes, originals
 
     def apply(self, payload):
         changes, expected = self.validate_apply(payload)
         if not self.state["connected"] or self.state["online"] is not True:
-            raise DeviceError("请先连接并打开设备。", 409)
+            raise DeviceError("Connect and turn on the device first.", 409)
         self.refresh()
         for change in changes:
             index = change["index"]
             if self.state["keys"][index]["entries"] != expected[index]:
-                raise DeviceError("设备配置已被其他程序修改，请刷新后重新确认草稿。", 409)
+                raise DeviceError("The device configuration was changed by another program; refresh and confirm the draft again.", 409)
         try:
             for change in changes:
                 index, code = change["index"], change["code"]
@@ -405,21 +405,21 @@ class DeviceController:
                 frame = self.transport.exchange(bytes([1, 6, 0x50, 4, index, 1, 1, 2, code]),
                                                 0x14, index)
                 if not matches_reply(frame, 0x14, index):
-                    raise DeviceError("写入确认与当前控件不匹配。")
+                    raise DeviceError("Write acknowledgement does not match the current control.")
                 key = self._read(index)
                 self.state["keys"][index] = key
                 if key["entries"] != [[2, code]]:
-                    raise DeviceError("设备回读与目标键码不一致；请检查实际配置后重试。")
+                    raise DeviceError("Device readback does not match the target key code; check the actual configuration and retry.")
             return self.refresh()
         except DeviceError as exc:
-            # 写入没有事务保证：尽量重新读取，向界面报告已经生效的部分。
+            # Writes are not transactional: re-read where possible and report the part that took effect to the UI.
             try:
                 self.refresh()
             except DeviceError:
-                # 本体无回复不等于接收器被拔掉：保留通道与心跳，等待独立状态查询恢复。
-                # 真正的原生断开会由下一轮 pump 检测并释放设备。
+                # No reply from the device does not mean the receiver was unplugged: keep the channel and heartbeat and wait for the separate status query to recover.
+                # A real native disconnect is detected by the next pump, which releases the device.
                 self.state["online"] = None
-            raise DeviceError(f"写入未全部完成，部分改动可能已生效。{exc}", exc.status) from exc
+            raise DeviceError(f"The write did not complete; some changes may have taken effect. {exc}", exc.status) from exc
 
     def dispatch(self, action, payload=None):
         try:
@@ -447,7 +447,7 @@ class DeviceController:
 
 
 class DeviceWorker:
-    """HTTP 线程只提交任务；设备对象只在唯一的工作线程中使用。"""
+    """HTTP threads only submit jobs; the device object is used only on the single worker thread."""
     def __init__(self, demo=False, transport=None, fn_bridge=None, fn_enabled=False,
                  save_fn=None, settings_error=None, auto_connect=False):
         self.jobs = queue.Queue()
@@ -485,7 +485,7 @@ class DeviceWorker:
             if not future.set_running_or_notify_cancel():
                 continue
             if action in ("connect", "disconnect"):
-                # 手动断开意味着暂停自动连接，直到用户再次点击连接。
+                # A manual disconnect pauses auto-connect until the user clicks connect again.
                 self.want_connection = action == "connect"
             try:
                 state = self.controller.dispatch(action, payload)
@@ -493,7 +493,7 @@ class DeviceWorker:
             except DeviceError as exc:
                 future.set_result((exc.status, {"error": str(exc), "state": self.controller.snapshot()}))
             except Exception:
-                # 避免原生回调等意外异常让队列线程静默死亡。
+                # Keep unexpected exceptions, such as from native callbacks, from silently killing the queue thread.
                 self._internal_error()
                 future.set_result((500, {"error": self.controller.state["error"],
                                          "state": self.controller.snapshot()}))
@@ -505,7 +505,7 @@ class DeviceWorker:
             self.controller.disconnect()
         except Exception:
             traceback.print_exc()
-        self.controller.state["error"] = "设备服务出现内部错误，请重新连接。"
+        self.controller.state["error"] = "The device service hit an internal error; please reconnect."
 
     def call(self, action, payload=None):
         future = Future()
@@ -514,8 +514,8 @@ class DeviceWorker:
             return future.result(timeout=60)
         except TimeoutError:
             cancelled = future.cancel()
-            message = ("设备队列繁忙，本次操作已取消，请稍后重试。" if cancelled else
-                       "设备操作尚未完成，请等待后刷新实际配置，不要重复提交。")
+            message = ("The device queue is busy; this operation was cancelled. Try again later." if cancelled else
+                       "The device operation has not finished; wait, then refresh the actual configuration. Do not resubmit.")
             return 504, {"error": message}
 
     def close(self):

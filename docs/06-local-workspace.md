@@ -1,7 +1,5 @@
 # 06 · Legacy Local Workspace Prototype
 
-> 🌐 [中文](06-local-workspace.zh.md)
-
 > 📚 Docs set: [README](../README.md) · [01 Scope](01-ulanzi-studio-scope.md) · [02 Protocol](02-vibekey-protocol.md) · [03 Tool Manual](03-tool-manual.md) · [04 Methodology](04-methodology.md) · [05 Verification Log](05-verification-log.md) · **06 Workspace** · [07 Heartbeat](07-heartbeat-investigation.md) · [08 Mac Fn](08-mac-fn.md) · [09 Native macOS](09-native-macos.md) · [10 Input Runtime](10-input-runtime.md)
 
 > This document retains the legacy Python/browser workspace and daemon instructions. The current product entry point is **[09 · Native Swift macOS App](09-native-macos.md)**. Commands, web pages, terminal permissions, and settings files below apply only to the legacy prototype, not to running the native app.

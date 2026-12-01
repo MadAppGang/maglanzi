@@ -2,97 +2,11 @@ import XCTest
 import OlanziCore
 @testable import OlanziApp
 
-/// 只注入快照与隔离的 UserDefaults，永不 start、访问真实设备、写实际配置或展示窗口。
+/// Injects only snapshots and isolated UserDefaults; never starts, touches the real device, writes real configuration or shows a window.
 @MainActor
 final class AppModelTests: XCTestCase {
-    func testLanguagePreferenceDefaultsToSystemPersistsAndDoesNotChangeDraftOrDevice() async throws {
-        let suite = "olanzi-language-tests-\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        var permissionReads = 0
-        let model = AppModel(demo: false, defaults: defaults, readPermissions: {
-            permissionReads += 1
-            return FnStatus()
-        })
-        XCTAssertEqual(model.language, .system)
-        var state = snapshot(initialKeymap())
-        state.connected = true
-        state.online = true
-        state.battery = DeviceBattery(millivolts: 3318, percentage: 10, isCharging: true)
-        model.receive(state)
-        model.selected = 2
-        model.gesture = .doublePress
-        model.assign(0x28)
-        model.saveProfile(name: "我的中文配置")
-        let draft = model.draft
-        let profile = try XCTUnwrap(model.profiles.first)
-        let profileData = defaults.data(forKey: "nativeHostProfiles")
-        var menuUpdates = 0
-        model.didChange = { menuUpdates += 1 }
-        model.language = .english
-        XCTAssertEqual(menuUpdates, 1)
-        XCTAssertEqual(defaults.string(forKey: "nativeAppLanguage"), AppLanguage.english.rawValue)
-        XCTAssertEqual(model.draft, draft)
-        XCTAssertEqual(model.device.hostKeymap, state.hostKeymap)
-        XCTAssertEqual(model.device.connected, true)
-        XCTAssertEqual(model.device.battery, state.battery)
-        XCTAssertEqual(model.selected, 2)
-        XCTAssertEqual(model.gesture, .doublePress)
-        XCTAssertEqual(model.profiles.first, profile)
-        XCTAssertEqual(model.profiles.first?.name, "我的中文配置")
-        XCTAssertEqual(defaults.data(forKey: "nativeHostProfiles"), profileData)
-        XCTAssertEqual(permissionReads, 0)
-        XCTAssertFalse(model.applying)
-        XCTAssertEqual(model.status, model.l("Vibe Key 已连接"))
-        XCTAssertNotEqual(model.status, "Vibe Key 已连接")
-        XCTAssertNotEqual(model.batteryText, "10% · 充电中")
-        XCTAssertNotEqual(model.notice, "配置已保存在这台 Mac。")
-        XCTAssertEqual(AppModel(demo: false, defaults: defaults).language, .english)
-        model.language = .english
-        XCTAssertEqual(menuUpdates, 1)
-        model.language = .system
-        XCTAssertEqual(AppModel(demo: false, defaults: defaults).language, .system)
-    }
-
-    func testLanguageSwitchPreservesPendingSaveAndRetranslatesExistingFailure() async throws {
-        let model = initializedModel()
-        model.assign(0x68)
-        model.apply()
-        let submittedID = model.submittedID
-        let draft = model.draft
-        model.language = .english
-        XCTAssertEqual(model.submittedID, submittedID)
-        XCTAssertEqual(model.draft, draft)
-        XCTAssertTrue(model.applying)
-        let error = "当前不支持类型 0x03 的设备键位，只支持普通键盘类型 0x02。"
-        model.receive(try completedSnapshot(initialKeymap(), model: model, error: error))
-        let englishNotice = try XCTUnwrap(model.notice)
-        XCTAssertFalse(englishNotice.contains("草稿"))
-        XCTAssertFalse(englishNotice.contains("不支持"))
-        XCTAssertTrue(englishNotice.contains("0x03"))
-        model.language = .simplifiedChinese
-        XCTAssertEqual(model.notice, "保存未完成，草稿已保留。" + error)
-        XCTAssertEqual(model.draft, draft)
-        XCTAssertFalse(model.applying)
-    }
-
-    func testDemoLanguageChangesDoNotPersistPreferences() async throws {
-        let suite = "olanzi-demo-language-tests-\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        defaults.set(AppLanguage.simplifiedChinese.rawValue, forKey: "nativeAppLanguage")
-        let model = AppModel(demo: true, defaults: defaults)
-        model.language = .english
-        XCTAssertEqual(defaults.string(forKey: "nativeAppLanguage"), AppLanguage.simplifiedChinese.rawValue)
-        XCTAssertEqual(model.displayError("/Users/test/我的中文配置.json"), "/Users/test/我的中文配置.json")
-        XCTAssertNotEqual(model.gestureTitle(.doublePress), AssignmentGesture.doublePress.rawValue)
-        XCTAssertNotEqual(model.controlName(0), KeyCatalog.controlNames[0])
-        XCTAssertNotEqual(model.categoryTitle("修饰键"), "修饰键")
-        XCTAssertNotEqual(model.keyLabel(0xE1), "左 Shift")
-    }
-
     func testBatteryDisplayHidesPreviousReadingWhenDeviceGoesOffline() async {
-        let model = AppModel(demo: true, language: .simplifiedChinese)
+        let model = AppModel(demo: true)
         var state = DeviceSnapshot()
         state.connected = true
         state.online = true
@@ -102,18 +16,18 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(model.batteryLow)
         state.battery = DeviceBattery(millivolts: 3318, percentage: 10, isCharging: true)
         model.receive(state)
-        XCTAssertEqual(model.batteryText, "10% · 充电中")
-        // 离线快照即使误带上次读数，也不能把历史电量当作实时值显示。
+        XCTAssertEqual(model.batteryText, "10% · Charging")
+        // Even if an offline snapshot carries a stale reading, the old battery level must not be shown as live.
         state.online = false
         model.receive(state)
-        XCTAssertEqual(model.batteryText, "电量 —")
+        XCTAssertEqual(model.batteryText, "Battery —")
         XCTAssertFalse(model.batteryLow)
         state.online = true
         state.battery = nil
-        state.batteryError = "查询超时"
+        state.batteryError = "Query timed out"
         model.receive(state)
-        XCTAssertEqual(model.batteryText, "电量 —")
-        XCTAssertTrue(model.batteryHelp.contains("查询超时"))
+        XCTAssertEqual(model.batteryText, "Battery —")
+        XCTAssertTrue(model.batteryHelp.contains("Query timed out"))
     }
 
     func testPermissionTimerRefreshesWithoutActivationAndRejectsStaleDeviceStatus() async throws {
@@ -123,21 +37,21 @@ final class AppModelTests: XCTestCase {
         var granted = false
         var checks = 0
         var nextCheck: XCTestExpectation?
-        let model = AppModel(demo: false, language: .simplifiedChinese, defaults: defaults, permissionPollInterval: 0.02) {
+        let model = AppModel(demo: false, defaults: defaults, permissionPollInterval: 0.02) {
             checks += 1
             nextCheck?.fulfill()
             nextCheck = nil
             return FnStatus(inputPermission: granted, accessibilityPermission: granted)
         }
         defer { model.stopPermissionMonitoring() }
-        // 仅启动权限定时器，设备线程不启动；模拟查询阻塞或应用不在前台。
+        // Start only the permission timer, not the device thread; simulate a blocked query or the app being in the background.
         model.startPermissionMonitoring()
         XCTAssertEqual(checks, 1)
         XCTAssertTrue(model.needsPermissionSetup)
         model.startPermissionMonitoring()
         XCTAssertEqual(checks, 1)
         granted = true
-        let authorized = expectation(description: "定时器自动发现新授权，无需激活窗口")
+        let authorized = expectation(description: "Timer detects a new grant without activating the window")
         nextCheck = authorized
         await fulfillment(of: [authorized], timeout: 1)
         XCTAssertFalse(model.needsPermissionSetup)
@@ -149,21 +63,21 @@ final class AppModelTests: XCTestCase {
         model.loadDefaults()
         let draft = model.keymap
         granted = false
-        let revoked = expectation(description: "定时器发现撤权并回到欢迎页")
+        let revoked = expectation(description: "Timer detects revocation and returns to the welcome page")
         nextCheck = revoked
         await fulfillment(of: [revoked], timeout: 1)
         XCTAssertTrue(model.needsPermissionSetup)
         XCTAssertEqual(model.keymap, draft)
         model.stopPermissionMonitoring()
-        let stopped = expectation(description: "停止后不继续检测")
+        let stopped = expectation(description: "No more checks after stopping")
         stopped.isInverted = true
         nextCheck = stopped
         await fulfillment(of: [stopped], timeout: 0.1)
     }
 
     func testDemoDoesNotStartPermissionPollingOrQuerySystemAccess() async {
-        let model = AppModel(demo: true, language: .simplifiedChinese, permissionPollInterval: 0.01) {
-            XCTFail("演示模式不能调用系统权限查询")
+        let model = AppModel(demo: true, permissionPollInterval: 0.01) {
+            XCTFail("Demo mode must not query system permissions")
             return FnStatus()
         }
         model.startPermissionMonitoring()
@@ -176,25 +90,25 @@ final class AppModelTests: XCTestCase {
         let suite = "olanzi-tests-\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        let model = AppModel(demo: false, language: .simplifiedChinese, defaults: defaults)
+        let model = AppModel(demo: false, defaults: defaults)
         XCTAssertTrue(model.needsPermissionSetup)
         XCTAssertTrue(model.isCheckingPermissions)
         var state = DeviceSnapshot()
-        state.error = "设备初始化失败"
+        state.error = "Device initialization failed"
         state.fn = FnStatus(inputPermission: false, accessibilityPermission: false)
         model.receive(state)
         XCTAssertTrue(model.needsPermissionSetup)
         XCTAssertFalse(model.isCheckingPermissions)
-        XCTAssertEqual(model.permissionButtonTitle, "打开输入监控设置")
+        XCTAssertEqual(model.permissionButtonTitle, "Open Input Monitoring Settings")
         state.fn.inputPermission = true
         model.receive(state)
         XCTAssertTrue(model.needsPermissionSetup)
-        XCTAssertEqual(model.permissionButtonTitle, "打开辅助功能设置")
+        XCTAssertEqual(model.permissionButtonTitle, "Open Accessibility Settings")
         state.fn.accessibilityPermission = true
         model.receive(state)
         XCTAssertFalse(model.needsPermissionSetup)
-        // 设备初始化错误不应伪装成权限错误，授权完成后由工作台处理。
-        XCTAssertEqual(model.device.error, "设备初始化失败")
+        // A device initialization error must not masquerade as a permission error; the workspace handles it once permissions are granted.
+        XCTAssertEqual(model.device.error, "Device initialization failed")
         model.loadDefaults()
         let draft = model.keymap
         state.fn.inputPermission = false
@@ -208,7 +122,7 @@ final class AppModelTests: XCTestCase {
     }
 
     func testDemoWorkspaceDoesNotRequireSystemPermissions() async {
-        let model = AppModel(demo: true, language: .simplifiedChinese)
+        let model = AppModel(demo: true)
         XCTAssertFalse(model.needsPermissionSetup)
         XCTAssertFalse(model.isCheckingPermissions)
     }
@@ -236,13 +150,13 @@ final class AppModelTests: XCTestCase {
     }
 
     private func initializedModel() -> AppModel {
-        let model = AppModel(demo: true, language: .simplifiedChinese)
+        let model = AppModel(demo: true)
         model.receive(snapshot(initialKeymap()))
         return model
     }
 
     func testEditingWaitsForInitialHostConfiguration() async {
-        let model = AppModel(demo: true, language: .simplifiedChinese)
+        let model = AppModel(demo: true)
         model.assign(0x68)
         XCTAssertFalse(model.canEdit)
         XCTAssertFalse(model.hasDraft)
@@ -250,7 +164,7 @@ final class AppModelTests: XCTestCase {
     }
 
     func testFirstUseProvidesEditableDefaultOfflineAndOnlyAcknowledgedSaveActivatesIt() async throws {
-        let model = AppModel(demo: true, language: .simplifiedChinese)
+        let model = AppModel(demo: true)
         var missing = snapshot(nil)
         missing.hostConfigurationMissing = true
         model.receive(missing)
@@ -259,7 +173,7 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(model.hasDraft)
         XCTAssertEqual(model.keymap, initialKeymap())
         XCTAssertNil(model.device.hostKeymap)
-        // 默认草稿无需先修改一个键，也能直接提交；保存成功前不能当成已生效。
+        // The default draft can be submitted without editing a key first, but it is not in effect until the save succeeds.
         model.apply()
         XCTAssertTrue(model.applying)
         XCTAssertNil(model.device.hostKeymap)
@@ -272,7 +186,7 @@ final class AppModelTests: XCTestCase {
     }
 
     func testUnsupportedDeviceSnapshotDoesNotBlockFirstUseOrOverwriteDraft() async {
-        let model = AppModel(demo: true, language: .simplifiedChinese)
+        let model = AppModel(demo: true)
         var missing = snapshot(nil)
         missing.hostConfigurationMissing = true
         model.receive(missing)
@@ -305,7 +219,7 @@ final class AppModelTests: XCTestCase {
         model.importDeviceBindings()
         XCTAssertEqual(model.keymap, edited)
         XCTAssertEqual(model.device.hostKeymap, initialKeymap())
-        XCTAssertTrue(model.notice?.contains("顺时针") == true)
+        XCTAssertTrue(model.notice?.contains("Clockwise") == true)
         XCTAssertTrue(model.notice?.contains("0x03") == true)
         hardware.keys[4].entries = [KeyEntry(code: 0x69)]
         model.receive(hardware)
@@ -351,7 +265,7 @@ final class AppModelTests: XCTestCase {
                 XCTAssertNil(model.submittedID)
             }
         }
-        model.saveProfile(name: "组合键配置")
+        model.saveProfile(name: "Key combination profile")
         let encoded = try JSONEncoder().encode(XCTUnwrap(model.profiles.first))
         XCTAssertEqual(try HostProfile.decode(data: encoded).keymap, expected)
         model.apply()
@@ -377,7 +291,7 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(model.selected, 1)
         XCTAssertEqual(model.gesture, .doublePress)
         XCTAssertEqual(model.code(3), initialKeymap().controls[3].press[0].code)
-        // 即使外部传入长按，旋转目标也只能写主要动作。
+        // Even when a caller passes long press, a rotation target only writes its primary action.
         for index in [4, 5] {
             XCTAssertTrue(model.assign(action, index: index, gesture: .longPress))
             XCTAssertEqual(model.entries(index), action)
@@ -408,7 +322,7 @@ final class AppModelTests: XCTestCase {
         }
         XCTAssertFalse(model.assign([KeyEntry(code: 0x28)], index: 99, gesture: .press))
         XCTAssertEqual(model.draft, edited)
-        // 显式不执行动作仍有一项，不能与空录制混淆。
+        // An explicit "no action" still has one entry and must not be confused with an empty recording.
         XCTAssertTrue(model.assign([KeyEntry(code: 0)], index: 2, gesture: .doublePress))
         XCTAssertEqual(model.entries(2, gesture: .doublePress), [KeyEntry(code: 0)])
     }
@@ -417,17 +331,13 @@ final class AppModelTests: XCTestCase {
         let model = initializedModel()
         let left = [KeyEntry(code: 0xE0), KeyEntry(code: 0xE2), KeyEntry(code: 0xE3), KeyEntry(code: 0x0C)]
         XCTAssertEqual(model.actionLabel(entries: left), "⌃⌥⌘ I")
-        XCTAssertEqual(AppModel.actionLabel(left), "左 Control + 左 Option + 左 Command + I")
-        XCTAssertEqual(model.actionLabel(entries: [KeyEntry(code: 0xE3)]), "左 Command")
-        XCTAssertEqual(model.actionLabel(entries: [KeyEntry(code: 0xE7), KeyEntry(code: 0x0C)]), "右 Command + I")
-        XCTAssertEqual(model.actionLabel(entries: [KeyEntry(code: 0xE1), KeyEntry(code: 0xE7), KeyEntry(code: 0x0C)]), "⇧ 右 Command + I")
+        XCTAssertEqual(AppModel.actionLabel(left), "Left Control + Left Option + Left Command + I")
+        XCTAssertEqual(model.actionLabel(entries: [KeyEntry(code: 0xE3)]), "Left Command")
+        XCTAssertEqual(model.actionLabel(entries: [KeyEntry(code: 0xE7), KeyEntry(code: 0x0C)]), "Right Command + I")
+        XCTAssertEqual(model.actionLabel(entries: [KeyEntry(code: 0xE1), KeyEntry(code: 0xE7), KeyEntry(code: 0x0C)]), "⇧ Right Command + I")
         XCTAssertEqual(model.actionLabel(entries: [KeyEntry(code: 0xE0), KeyEntry(code: 0xE3)]), "⌃⌘")
-        XCTAssertEqual(model.actionLabel(entries: nil), "关闭")
-        XCTAssertEqual(model.actionLabel(entries: [KeyEntry(code: 0)]), "不执行动作")
-        model.language = .english
-        XCTAssertEqual(model.actionLabel(entries: left), "⌃⌥⌘ I")
-        XCTAssertEqual(model.actionLabel(entries: [KeyEntry(code: 0xE7), KeyEntry(code: 0x0C)]), model.keyLabel(0xE7) + " + I")
-        XCTAssertFalse(model.actionLabel(entries: [KeyEntry(code: 0xE7), KeyEntry(code: 0x0C)]).contains("右"))
+        XCTAssertEqual(model.actionLabel(entries: nil), "Off")
+        XCTAssertEqual(model.actionLabel(entries: [KeyEntry(code: 0)]), "No action")
     }
 
     func testDisabledGestureDiffersFromEnabledNoOp() async {
@@ -435,10 +345,10 @@ final class AppModelTests: XCTestCase {
         for gesture in [AssignmentGesture.doublePress, .longPress] {
             model.gesture = gesture
             XCTAssertNil(model.entries(0, gesture: gesture))
-            XCTAssertEqual(model.label(0, gesture: gesture), "关闭")
+            XCTAssertEqual(model.label(0, gesture: gesture), "Off")
             model.assign(0)
             XCTAssertEqual(model.entries(0, gesture: gesture), [KeyEntry(code: 0)])
-            XCTAssertEqual(model.label(0, gesture: gesture), "不执行动作")
+            XCTAssertEqual(model.label(0, gesture: gesture), "No action")
             XCTAssertTrue(model.hasDraft)
             model.disableGesture()
             XCTAssertNil(model.entries(0, gesture: gesture))
@@ -504,7 +414,7 @@ final class AppModelTests: XCTestCase {
         model.assign(0x68)
         let saving = try XCTUnwrap(model.keymap)
         model.apply()
-        // 此时回到旧快照的值仍是新意图，不能被刚提交的新值覆盖。
+        // Returning to the old snapshot value here is still a new intent and must not be overwritten by the value just submitted.
         model.assign(1)
         XCTAssertTrue(model.hasDraft)
         model.receive(snapshot(initialKeymap(), busy: true))
@@ -520,11 +430,11 @@ final class AppModelTests: XCTestCase {
         let saving = try XCTUnwrap(model.keymap)
         model.apply()
         model.receive(snapshot(initialKeymap(), busy: true))
-        model.receive(try completedSnapshot(saving, model: model, deviceError: "接收器离线"))
+        model.receive(try completedSnapshot(saving, model: model, deviceError: "Receiver offline"))
         XCTAssertFalse(model.applying)
         XCTAssertFalse(model.hasDraft)
-        XCTAssertEqual(model.notice, "键位已保存到本机。")
-        XCTAssertEqual(model.device.error, "接收器离线")
+        XCTAssertEqual(model.notice, "Keys saved to this Mac.")
+        XCTAssertEqual(model.device.error, "Receiver offline")
     }
 
     func testFailedHostSaveRetainsDraftAndPreviousConfiguration() async throws {
@@ -533,14 +443,14 @@ final class AppModelTests: XCTestCase {
         let edited = try XCTUnwrap(model.keymap)
         model.apply()
         model.receive(snapshot(initialKeymap(), busy: true))
-        model.receive(try completedSnapshot(initialKeymap(), model: model, error: "磁盘写入失败", deviceError: "接收器离线"))
+        model.receive(try completedSnapshot(initialKeymap(), model: model, error: "Disk write failed", deviceError: "Receiver offline"))
         XCTAssertFalse(model.applying)
         XCTAssertTrue(model.hasDraft)
         XCTAssertEqual(model.keymap, edited)
         XCTAssertEqual(model.device.hostKeymap, initialKeymap())
-        XCTAssertTrue(model.notice?.contains("草稿已保留") == true)
-        XCTAssertTrue(model.notice?.contains("磁盘写入失败") == true)
-        XCTAssertFalse(model.notice?.contains("接收器离线") == true)
+        XCTAssertTrue(model.notice?.contains("Your draft was preserved") == true)
+        XCTAssertTrue(model.notice?.contains("Disk write failed") == true)
+        XCTAssertFalse(model.notice?.contains("Receiver offline") == true)
     }
 
     func testPeriodicSnapshotBeforeBusyDoesNotCompletePendingSave() async {
@@ -559,8 +469,8 @@ final class AppModelTests: XCTestCase {
         configuration.longPressThreshold = 0.8
         configuration.controls[0].doublePress = [KeyEntry(code: 0x28)]
         configuration.controls[0].longPress = [KeyEntry(code: 0)]
-        model.loadProfile(HostProfile(name: "导入", keymap: configuration))
-        model.saveProfile(name: "保存")
+        model.loadProfile(HostProfile(name: "Import", keymap: configuration))
+        model.saveProfile(name: "Saved")
         let profile = try XCTUnwrap(model.profiles.first)
         let decoded = try HostProfile.decode(data: JSONEncoder().encode(profile))
         XCTAssertEqual(decoded.keymap, configuration)
@@ -575,16 +485,16 @@ final class AppModelTests: XCTestCase {
         let saving = try XCTUnwrap(model.keymap)
         model.apply()
         let firstID = try XCTUnwrap(model.submittedID)
-        // 刷新或权限复查比保存先完成时，不能消费当前提交。
+        // A refresh or permission recheck that finishes before the save must not consume the pending submission.
         model.receive(snapshot(initialKeymap(), busy: true))
         model.receive(snapshot(initialKeymap()))
         XCTAssertTrue(model.applying)
         XCTAssertNil(model.notice)
         var unrelated = snapshot(initialKeymap())
-        unrelated.hostSaveResult = HostSaveResult(requestID: UUID(), error: "旧保存失败")
+        unrelated.hostSaveResult = HostSaveResult(requestID: UUID(), error: "Earlier save failed")
         model.receive(unrelated)
         XCTAssertTrue(model.applying)
-        // 对应结果足以完成保存，无须猜测 busy 快照是否已送达。
+        // The matching result is enough to complete the save without guessing whether the busy snapshot arrived.
         let completed = try completedSnapshot(saving, model: model)
         model.receive(completed)
         XCTAssertFalse(model.applying)
@@ -598,8 +508,8 @@ final class AppModelTests: XCTestCase {
     }
 
     func testDefaultsCreateEditableDraftWithoutInitializingOrChangingDevice() async throws {
-        let model = AppModel(demo: true, language: .simplifiedChinese)
-        var original = snapshot(nil, error: "设备包含不支持的多媒体键位")
+        let model = AppModel(demo: true)
+        var original = snapshot(nil, error: "Device contains unsupported media keys")
         original.keys = [KeyBinding(index: 0, entries: [KeyEntry(type: 3, code: 0xE9)])]
         model.receive(original)
         model.loadDefaults()
@@ -620,10 +530,10 @@ final class AppModelTests: XCTestCase {
     }
 
     func testImportedProfileCreatesDraftBeforeInitializationAndCanBeDiscarded() async throws {
-        let model = AppModel(demo: true, language: .simplifiedChinese)
+        let model = AppModel(demo: true)
         var map = initialKeymap()
         map.controls[0].longPress = [KeyEntry(code: 0x68)]
-        let profile = try HostProfile.decode(data: JSONEncoder().encode(HostProfile(name: "恢复", keymap: map)))
+        let profile = try HostProfile.decode(data: JSONEncoder().encode(HostProfile(name: "Restored", keymap: map)))
         model.loadProfile(profile)
         XCTAssertEqual(model.keymap, map)
         XCTAssertTrue(model.canEdit)
@@ -638,22 +548,22 @@ final class AppModelTests: XCTestCase {
             let suite = "olanzi-tests-\(UUID().uuidString)"
             let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
             defer { defaults.removePersistentDomain(forName: suite) }
-            let valid = KeyProfile(name: "可用", codes: KeyCatalog.defaults)
+            let valid = KeyProfile(name: "Valid", codes: KeyCatalog.defaults)
             var unsupported = KeyProfile(name: "F21", codes: KeyCatalog.defaults)
             unsupported.codes[0] = 0x70
             try valid.validate(); try unsupported.validate()
             let source = try JSONEncoder().encode([valid, unsupported])
             defaults.set(source, forKey: sourceKey)
-            let model = AppModel(demo: false, language: .simplifiedChinese, defaults: defaults)
+            let model = AppModel(demo: false, defaults: defaults)
             XCTAssertEqual(model.profiles.map(\.id), [valid.id])
-            XCTAssertTrue(model.notice?.contains("原始列表已备份保留") == true)
+            XCTAssertTrue(model.notice?.contains("The original list was backed up") == true)
             XCTAssertEqual(defaults.array(forKey: "nativeHostProfilesRecoveryBackups") as? [Data], [source])
             model.loadDefaults()
-            model.saveProfile(name: "新配置")
+            model.saveProfile(name: "New profile")
             let saved = try XCTUnwrap(defaults.data(forKey: "nativeHostProfiles"))
             XCTAssertEqual(try JSONDecoder().decode([HostProfile].self, from: saved).count, 2)
             XCTAssertEqual(defaults.array(forKey: "nativeHostProfilesRecoveryBackups") as? [Data], [source])
-            let reloaded = AppModel(demo: false, language: .simplifiedChinese, defaults: defaults)
+            let reloaded = AppModel(demo: false, defaults: defaults)
             XCTAssertEqual(reloaded.profiles.count, 2)
             reloaded.removeProfile(valid.id)
             XCTAssertEqual(defaults.array(forKey: "nativeHostProfilesRecoveryBackups") as? [Data], [source])
@@ -667,14 +577,14 @@ final class AppModelTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suite) }
         let source = Data("{broken".utf8)
         defaults.set(source, forKey: "nativeHostProfiles")
-        let model = AppModel(demo: false, language: .simplifiedChinese, defaults: defaults)
+        let model = AppModel(demo: false, defaults: defaults)
         XCTAssertTrue(model.profiles.isEmpty)
         XCTAssertNotNil(model.notice)
         XCTAssertEqual(defaults.data(forKey: "nativeHostProfiles"), source)
         model.loadDefaults()
-        model.saveProfile(name: "恢复后")
+        model.saveProfile(name: "After recovery")
         XCTAssertEqual(defaults.array(forKey: "nativeHostProfilesRecoveryBackups") as? [Data], [source])
-        XCTAssertEqual(AppModel(demo: false, language: .simplifiedChinese, defaults: defaults).profiles.count, 1)
+        XCTAssertEqual(AppModel(demo: false, defaults: defaults).profiles.count, 1)
     }
     func testLongPressBehaviorEditsOnlyCapturedDraftAndPersistsThroughProfileAndSave() async throws {
         let model = initializedModel()
@@ -687,7 +597,7 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(model.device.hostKeymap, initialKeymap())
         XCTAssertTrue(model.isDirty(3))
         XCTAssertFalse(model.applying)
-        model.saveProfile(name: "长按触发方式")
+        model.saveProfile(name: "Long-press trigger")
         let profile = try XCTUnwrap(model.profiles.first)
         XCTAssertEqual(try HostProfile.decode(data: JSONEncoder().encode(profile)).keymap, model.keymap)
         let draft = try XCTUnwrap(model.draft)
@@ -711,11 +621,11 @@ final class AppModelTests: XCTestCase {
         model.selected = 0
         model.gesture = .longPress
         model.assign(1)
-        XCTAssertTrue(model.fnBehaviorHint?.contains("按住 Fn") == true)
+        XCTAssertTrue(model.fnBehaviorHint?.contains("Fn starts holding") == true)
         let holdDraft = model.draft
         XCTAssertTrue(model.setLongPressBehavior(.tap))
-        XCTAssertTrue(model.fnBehaviorHint?.contains("短按一次 Fn") == true)
-        XCTAssertFalse(model.fnBehaviorHint?.contains("松开时释放") == true)
+        XCTAssertTrue(model.fnBehaviorHint?.contains("Tap Fn once") == true)
+        XCTAssertFalse(model.fnBehaviorHint?.contains("releases with the physical key") == true)
         XCTAssertTrue(model.setLongPressBehavior(.hold))
         XCTAssertEqual(model.draft, holdDraft)
         model.discard()
@@ -733,9 +643,9 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(model.setLongPressBehavior(.burst))
         XCTAssertEqual(model.longPressTapCount(), 2)
         XCTAssertTrue(model.setLongPressTapCount(5))
-        XCTAssertEqual(model.longPressBehaviorLabel(), "连按 5 次")
-        XCTAssertTrue(model.fnBehaviorHint?.contains("Fn 5 次") == true)
-        XCTAssertTrue(model.longPressBehaviorHelp.contains("松开后仍完成"))
+        XCTAssertEqual(model.longPressBehaviorLabel(), "Tap 5 times")
+        XCTAssertTrue(model.fnBehaviorHint?.contains("Tap Fn 5 times") == true)
+        XCTAssertTrue(model.longPressBehaviorHelp.contains("still completes the sequence"))
         XCTAssertEqual(model.device.hostKeymap, initialKeymap())
         let draft = try XCTUnwrap(model.draft)
         for count in [Int.min, 0, 1, 21, Int.max] {
@@ -753,7 +663,7 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(model.setLongPressBehavior(.hold, index: 3))
         XCTAssertTrue(model.setLongPressBehavior(.burst, index: 3))
         XCTAssertEqual(model.longPressTapCount(index: 3), 20)
-        model.saveProfile(name: "连按")
+        model.saveProfile(name: "Repeat")
         let profile = try XCTUnwrap(model.profiles.first)
         XCTAssertEqual(try HostProfile.decode(data: JSONEncoder().encode(profile)).keymap, model.keymap)
         let submitted = try XCTUnwrap(model.draft)
@@ -763,7 +673,6 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(model.setLongPressTapCount(2, index: 3))
         model.discard()
         XCTAssertEqual(model.longPressTapCount(index: 3), 20)
-        model.language = .english
         XCTAssertEqual(model.longPressBehaviorLabel(index: 3), "Tap 20 times")
     }
 

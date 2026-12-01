@@ -4,7 +4,7 @@ import SwiftUI
 import CoreGraphics
 import OlanziCore
 
-/// 仅在用户主动录制时拦截所属窗口的本地事件；不安装全局键盘监听。
+/// Intercepts local events in the owning window only while the user is recording. No global keyboard monitor is installed.
 @MainActor
 final class ShortcutRecorder: ObservableObject {
     struct RecordingResult: Equatable {
@@ -39,12 +39,12 @@ final class ShortcutRecorder: ObservableObject {
         session = ShortcutRecordingSession()
         error = nil
         guard let window = captureView?.window ?? window else {
-            error = "录制已暂停，请重新录制。"
+            error = "Recording paused. Record again to continue."
             return
         }
         self.window = window
         previousResponder = window.firstResponder
-        // 显式录制操作负责取得焦点，不能因窗口只是可见而静默拒绝输入。
+        // An explicit record action takes focus; don't silently reject input just because the window is merely visible.
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         if let captureView { window.makeFirstResponder(captureView) }
@@ -64,7 +64,7 @@ final class ShortcutRecorder: ObservableObject {
                 }
             })
         }
-        // Command 组合可能丢失普通键或修饰键的 up；只对已捕获的按住状态补查释放。
+        // Command combos can lose key-up events for regular or modifier keys; recheck release only for holds already captured.
         let timer = Timer(timeInterval: 0.05, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.refreshModifierRelease() }
         }
@@ -92,12 +92,12 @@ final class ShortcutRecorder: ObservableObject {
         candidate = nil
         result = nil
         session = ShortcutRecordingSession()
-        error = "录制已暂停，请重新录制。"
+        error = "Recording paused. Record again to continue."
     }
 
     private func receive(_ event: NSEvent) -> NSEvent? {
-        // local monitor 只接收本应用事件；窗口归属才是录制边界。
-        // 激活标志可晚于实际输入更新，不能据此丢弃已送到录制窗口的事件。
+        // A local monitor only receives this app's events; the owning window is the recording boundary.
+        // The active flag can update after the input arrives, so don't use it to drop events already delivered to the recording window.
         guard isRecording, let window, window.isVisible else {
             pause()
             return event
@@ -118,12 +118,12 @@ final class ShortcutRecorder: ObservableObject {
             candidate = session.candidate
             if session.isComplete { finish() }
         } catch {
-            // 失败的录制不能悄悄保存之前那一部分；终止并要求重新录制。
+            // A failed recording must not quietly save the part captured so far; stop and ask to record again.
             self.error = error.localizedDescription
             candidate = nil
             stop()
         }
-        // 包括 Command-Q、Return、Esc，录制时都作为候选键，不交给菜单或按钮。
+        // Command-Q, Return and Esc are all candidate keys while recording, not passed to menus or buttons.
         return nil
     }
 
@@ -150,7 +150,7 @@ final class ShortcutRecorder: ObservableObject {
     private func finish() {
         let entries = session.candidate
         stop()
-        // 完成结果有独立标识，快速按下/松开也不依赖 SwiftUI 观察到中间的录制状态。
+        // Each finished result has its own identity, so a quick press and release doesn't depend on SwiftUI observing the intermediate recording state.
         result = RecordingResult(entries: entries)
     }
 
@@ -161,7 +161,7 @@ final class ShortcutRecorder: ObservableObject {
     }
 }
 
-/// 将录制焦点绑定到控件所在窗口，避免 NSApp.keyWindow 指向其它窗口或为空。
+/// Binds recording focus to the control's window, since NSApp.keyWindow may point to another window or be nil.
 struct ShortcutRecordingFocus: NSViewRepresentable {
     let recorder: ShortcutRecorder
     final class FocusView: NSView {

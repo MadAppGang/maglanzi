@@ -1,7 +1,5 @@
 # 08 · Mac Fn Bridge
 
-> 🌐 [中文](08-mac-fn.zh.md)
-
 > 📚 Docs set: [README](../README.md) · [01 Scope](01-ulanzi-studio-scope.md) · [02 Protocol](02-vibekey-protocol.md) · [03 Tool Manual](03-tool-manual.md) · [04 Methodology](04-methodology.md) · [05 Verification Log](05-verification-log.md) · [06 Workspace](06-local-workspace.md) · [07 Heartbeat](07-heartbeat-investigation.md) · **08 Mac Fn** · [09 Native macOS](09-native-macos.md) · [10 Input Runtime](10-input-runtime.md)
 
 > This document retains the legacy Python Fn implementation based on standard input reports. New testing on 2026-09-21 found that Studio heartbeats stop direct standard-key output. The native fix instead looks up saved host actions by the physical control index in vendor events and forwards ordinary keys as well as Fn; see [07 §4](07-heartbeat-investigation.md) and **[09 · Native macOS App](09-native-macos.md)**. Statements below about indistinguishable same-code controls, a separate Fn switch, Python, HTTP, JSON files, and terminal permissions describe the old standard-HID prototype, not the new vendor-event path.
