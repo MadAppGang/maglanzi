@@ -47,7 +47,7 @@ make dmg
 make release MOLANZI_SIGNING_IDENTITY="Digger Local Signing"
 ```
 
-The outputs are `build/Molanzi.app` and `build/Molanzi-<version>-<arch>.dmg` (currently `Molanzi-0.1.0-arm64.dmg` on Apple Silicon). The architecture comes from the compiled executable; this does not create a universal binary. The DMG contains the app and an Applications shortcut. Open it, drag Molanzi into Applications, then launch that installed copy. Quit a running copy before replacing it.
+The outputs are `build/Molanzi.app` and `build/Molanzi-<version>-<arch>.dmg` (currently `Molanzi-1.0.0-arm64.dmg` on Apple Silicon). The architecture comes from the compiled executable; this does not create a universal binary. The DMG contains the app and an Applications shortcut. Open it, drag Molanzi into Applications, then launch that installed copy. Quit a running copy before replacing it.
 
 `tools/package-dmg.sh` packages the existing bundle; normally use `make release` so it is rebuilt first. Packaging signs the DMG with the app's certificate, checks the image checksum, mounts it read-only, verifies the bundled signature and file contents, checks the Applications link, and unmounts it before publishing the output. Temporary files are cleaned up; if unmounting fails, they are retained for recovery. No private key is exported. Local certificate signing is not Apple notarization.
 
