@@ -195,6 +195,8 @@ public struct DictationPreset: Codable, Equatable, Sendable {
     public var smartFormatting: Bool
     /// Live models only: the text model works while the user still speaks.
     public var correctsEarly: Bool
+    /// ISO 639-1 code of the language the text model translates the result into; nil keeps the spoken language.
+    public var translateTo: String?
     /// ISO 639-1 codes of the languages spoken, from Settings; empty lets the provider detect any language.
     /// Set when a dictation starts; not part of the saved preset.
     public var languages: [String] = []
@@ -204,7 +206,8 @@ public struct DictationPreset: Codable, Equatable, Sendable {
     public init(speechProvider: VoiceProvider = .openAI, speechModel: String = "gpt-transcribe",
                 textProvider: VoiceProvider? = nil, textModel: String = "", instructions: String = "",
                 baseURL: String = "", pastes: Bool = true, copies: Bool = true, effort: Effort? = nil,
-                dictionary: [String] = [], smartFormatting: Bool = true, correctsEarly: Bool = true, languages: [String] = []) {
+                dictionary: [String] = [], smartFormatting: Bool = true, correctsEarly: Bool = true, languages: [String] = [],
+                translateTo: String? = nil) {
         self.speechProvider = speechProvider
         self.speechModel = speechModel
         self.textProvider = textProvider
@@ -218,11 +221,12 @@ public struct DictationPreset: Codable, Equatable, Sendable {
         self.smartFormatting = smartFormatting
         self.correctsEarly = correctsEarly
         self.languages = languages
+        self.translateTo = translateTo
     }
 
     private enum CodingKeys: String, CodingKey {
         case speechProvider, speechModel, textProvider, textModel, instructions, baseURL
-        case pastes, copies, effort, dictionary, smartFormatting, correctsEarly, output
+        case pastes, copies, effort, dictionary, smartFormatting, correctsEarly, translateTo, output
     }
 
     public init(from decoder: Decoder) throws {
@@ -241,6 +245,7 @@ public struct DictationPreset: Codable, Equatable, Sendable {
         dictionary = try values.decodeIfPresent([String].self, forKey: .dictionary) ?? []
         smartFormatting = try values.decodeIfPresent(Bool.self, forKey: .smartFormatting) ?? true
         correctsEarly = try values.decodeIfPresent(Bool.self, forKey: .correctsEarly) ?? true
+        translateTo = try values.decodeIfPresent(String.self, forKey: .translateTo)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -257,6 +262,7 @@ public struct DictationPreset: Codable, Equatable, Sendable {
         try values.encode(dictionary, forKey: .dictionary)
         try values.encode(smartFormatting, forKey: .smartFormatting)
         try values.encode(correctsEarly, forKey: .correctsEarly)
+        try values.encodeIfPresent(translateTo, forKey: .translateTo)
     }
 
     /// One term per line or comma-separated; blanks and repeats are dropped.

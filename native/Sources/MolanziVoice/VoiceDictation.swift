@@ -144,9 +144,10 @@ final class VoiceDictationJob: VoiceJob, @unchecked Sendable {
         self.minimumBytes = minimumBytes
         self.playsSounds = playsSounds
         self.observer = observer
-        trace = TraceRecorder(progress: DictationProgress(id: id, started: Date(), live: live != nil, speechModel: preset.speechModel,
-                                                          textModel: preset.textProvider == nil ? nil : preset.textModel),
-                              onProgress: observer.onProgress)
+        var progress = DictationProgress(id: id, started: Date(), live: live != nil, speechModel: preset.speechModel,
+                                         textModel: preset.textProvider == nil ? nil : preset.textModel)
+        if preset.textProvider != nil { progress.translation = preset.translateTo.map(SpokenLanguages.name) }
+        trace = TraceRecorder(progress: progress, onProgress: observer.onProgress)
         self.early = live != nil && preset.textProvider != nil && preset.correctsEarly
             ? EarlyCorrection(preset: preset, backend: backend, trace: trace, timing: early) : nil
     }

@@ -530,6 +530,9 @@ final class LiveTests: XCTestCase {
         for index in 0..<300 { hear(-30, 5 + Double(index)) }
         XCTAssertEqual(progress.levels.count, 100)
         XCTAssertEqual(progress.history.count, 306)
+        // Only a voice marks the listening lane, at most every tenth of a second.
+        XCTAssertFalse(progress.signals.isEmpty)
+        XCTAssertTrue(progress.signals.allSatisfy { $0.kind == .record })
         XCTAssertEqual(MicrophoneStreamer.decibels(Data([0, 0, 0, 0])), -120)
         XCTAssertEqual(MicrophoneStreamer.decibels(Data([0x00, 0x40])), -6.02, accuracy: 0.01)
     }

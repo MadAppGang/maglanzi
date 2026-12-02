@@ -200,6 +200,24 @@ struct DictationEditor: View {
                 }
             }.frame(width: 260, alignment: .leading)
             if let provider = preset.textProvider { cleanupDetails(provider) }
+            translation
+        }
+    }
+
+    /// The text model translates while it cleans up, in the same request.
+    @ViewBuilder private var translation: some View {
+        Picker("Translate to", selection: $preset.translateTo) {
+            Text("Don't translate").tag(String?.none)
+            Divider()
+            ForEach(SpokenLanguageSettings.addable([]), id: \.self) { Text(SpokenLanguages.name($0)).tag(String?.some($0)) }
+        }
+        .frame(width: 260, alignment: .leading)
+        .disabled(preset.textProvider == nil)
+        if preset.textProvider == nil {
+            caption("Translation is done by the text model: choose one above to translate what you say.")
+        } else if let target = preset.translateTo {
+            caption("The text model cleans up what you say and writes it in " + SpokenLanguages.name(target)
+                + ", in the same request. Text already in " + SpokenLanguages.name(target) + " stays as it is.")
         }
     }
 

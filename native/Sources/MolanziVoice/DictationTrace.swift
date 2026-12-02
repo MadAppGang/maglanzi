@@ -56,6 +56,8 @@ public struct DictationProgress: Equatable, Sendable {
     public var live: Bool
     public var speechModel: String
     public var textModel: String?
+    /// The language the text model translates into, by name; nil when it keeps the spoken language.
+    public var translation: String?
 
     public init(id: UUID, started: Date, live: Bool, speechModel: String, textModel: String? = nil) {
         self.id = id
@@ -85,8 +87,29 @@ public struct DictationProgress: Equatable, Sendable {
     private var lastVoice: Date?
     private var anySignal = false
 
+    /// Moments something happened in a stage: a voice arrived, text came from a model.
+    public var signals: [Signal] = []
+    public struct Signal: Equatable, Sendable {
+        public var kind: Stage.Kind
+        public var at: Date
+        public init(kind: Stage.Kind, at: Date) {
+            self.kind = kind
+            self.at = at
+        }
+    }
+    static let signalSpacing = 0.1
+    static let signalLimit = 20_000
+
+    /// One mark per kind every tenth of a second is enough to draw.
+    mutating func signal(_ kind: Stage.Kind, _ now: Date) {
+        if let last = signals.last(where: { $0.kind == kind }), now.timeIntervalSince(last.at) < Self.signalSpacing { return }
+        guard signals.count < Self.signalLimit else { return }
+        signals.append(Signal(kind: kind, at: now))
+    }
+
     mutating func hear(_ level: Float, at now: Date) {
         levels.append(level)
+        if level >= Self.voice { signal(.record, now) }
         history.append(level)
         if levels.count > Self.levelCount { levels.removeFirst(levels.count - Self.levelCount) }
         if level > -90 { anySignal = true }
@@ -183,6 +206,9 @@ final class TraceRecorder: @unchecked Sendable {
             case .finished, .failed, .cancelled: value.end(nil, now)
             }
         }
+        let now = Date()
+        if value.transcript != progressValue.transcript || value.interim != progressValue.interim { value.signal(.transcribe, now) }
+        if value.correction != progressValue.correction { value.signal(.correct, now) }
         let changed = value != progressValue
         progressValue = value
         // Delivered in order: the callback only hands the value over.

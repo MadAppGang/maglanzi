@@ -173,7 +173,9 @@ struct DictationProgressView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             header
-            if let changes {
+            if let language = progress.translation {
+                translated(language)
+            } else if let changes {
                 GrowingScroll(maxHeight: CGFloat(lines) * 20, follow: progress.correction + heard) {
                     CorrectionText(changes: changes.words, pending: changes.pending, waiting: progress.phase == .correcting)
                         .font(.system(size: 15))
@@ -190,6 +192,29 @@ struct DictationProgressView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
+    }
+
+    /// What was said, and below it the translation as the text model writes it.
+    @ViewBuilder private func translated(_ language: String) -> some View {
+        let height = CGFloat(lines) * 10
+        if hasWords || progress.phase == .recording || progress.phase == .transcribing {
+            GrowingScroll(maxHeight: height, follow: heard) {
+                StreamingText(text: heard, settled: settledCount, color: .white.opacity(0.7),
+                              active: progress.phase == .recording || progress.phase == .transcribing)
+                    .font(.system(size: 13))
+            }
+        }
+        if !progress.correction.isEmpty || progress.phase == .correcting {
+            HStack(spacing: 6) {
+                Image(systemName: "character.bubble").font(.system(size: 10, weight: .semibold))
+                Text(language).font(.system(size: 11, weight: .semibold))
+            }
+            .foregroundStyle(TraceSpan.Lane.text.color)
+            GrowingScroll(maxHeight: height, follow: progress.correction) {
+                StreamingText(text: progress.correction, settled: .max, color: .white, active: progress.phase == .correcting)
+                    .font(.system(size: 15))
+            }
+        }
     }
 
     /// The transcript with the correction so far: changed words marked, and the words the correction
@@ -272,8 +297,9 @@ struct DictationProgressView: View {
 /// Listening, transcribing and correcting as three timelines on one clock, drawn as tokens across the
 /// whole width. The dictation starts at the left edge; each token is half a second until the dictation
 /// no longer fits, then every token covers more time, so its start and every stage's end stay in view.
-/// Filled where the stage worked, faint where its result was replaced, a dot where it was idle. The
-/// newest token of a stage that is still working loads.
+/// Filled where something happened (a voice arrived, text came from a model), outlined where the stage
+/// was on but waiting, faint where its result was replaced, a dot where it was idle. The newest token of
+/// a stage that is still working loads.
 struct DictationLanes: View {
     let progress: DictationProgress
     static let pace = 0.5
@@ -281,7 +307,7 @@ struct DictationLanes: View {
     static let gap: CGFloat = 2
     static let icon: CGFloat = 13
 
-    enum Token: Equatable { case idle, worked, dropped, loading }
+    enum Token: Equatable { case idle, waiting, worked, dropped, loading }
 
     /// Seconds per token: half a second, or longer once the dictation would not fit in `slots`.
     static func pace(started: Date, now: Date, slots: Int) -> Double {
@@ -289,7 +315,7 @@ struct DictationLanes: View {
     }
 
     /// The tokens of one lane from the start of the dictation to `now`, at most `slots`.
-    static func tokens(_ stages: [DictationProgress.Stage], started: Date, now: Date, active: Bool, slots: Int) -> [Token] {
+    static func tokens(_ stages: [DictationProgress.Stage], signals: [Date]?, started: Date, now: Date, active: Bool, slots: Int) -> [Token] {
         let pace = pace(started: started, now: now, slots: slots)
         let count = min(slots, max(1, Int((now.timeIntervalSince(started) / pace).rounded(.up))))
         let running = stages.contains { $0.end == nil && !$0.dropped }
@@ -298,7 +324,9 @@ struct DictationLanes: View {
             if active, running, index == count - 1 { return .loading }
             let overlapping = stages.filter { $0.start < to && ($0.end ?? now) > from }
             if overlapping.isEmpty { return .idle }
-            return overlapping.allSatisfy(\.dropped) ? .dropped : .worked
+            if overlapping.allSatisfy(\.dropped) { return .dropped }
+            guard let signals else { return .worked }
+            return signals.contains { $0 >= from && $0 < to } ? .worked : .waiting
         }
     }
 
@@ -330,7 +358,9 @@ struct DictationLanes: View {
     private func lane(_ kind: DictationProgress.Stage.Kind, _ icon: String, _ name: String, _ color: Color, _ now: Date,
                       _ pulse: Bool, _ slots: Int) -> some View {
         let stages = progress.stages.filter { $0.kind == kind }
-        let tokens = Self.tokens(stages, started: progress.started, now: now, active: progress.active, slots: slots)
+        // The correction lane shows the whole time the text model worked, with its replaced attempts faint.
+        let signals = kind == .correct ? nil : progress.signals.filter { $0.kind == kind }.map(\.at)
+        let tokens = Self.tokens(stages, signals: signals, started: progress.started, now: now, active: progress.active, slots: slots)
         let step = Self.token.width + Self.gap
         return HStack(spacing: 4) {
             Image(systemName: icon).font(.system(size: 7, weight: .semibold)).frame(width: Self.icon)
@@ -342,6 +372,8 @@ struct DictationLanes: View {
                     switch token {
                     case .idle:
                         context.fill(Path(ellipseIn: CGRect(x: x + 1.5, y: size.height / 2 - 1, width: 2, height: 2)), with: .color(.white.opacity(0.2)))
+                    case .waiting:
+                        context.stroke(Path(roundedRect: cell.insetBy(dx: 0.5, dy: 0.5), cornerRadius: 1.2), with: .color(color.opacity(0.45)), lineWidth: 1)
                     case .worked: context.fill(Path(roundedRect: cell, cornerRadius: 1.2), with: .color(color))
                     case .dropped: context.fill(Path(roundedRect: cell, cornerRadius: 1.2), with: .color(color.opacity(0.3)))
                     case .loading:
