@@ -56,6 +56,15 @@ public struct DictationProgress: Equatable, Sendable {
     public var live: Bool
     public var speechModel: String
     public var textModel: String?
+
+    public init(id: UUID, started: Date, live: Bool, speechModel: String, textModel: String? = nil) {
+        self.id = id
+        self.started = started
+        self.live = live
+        self.speechModel = speechModel
+        self.textModel = textModel
+    }
+
     /// Words the provider will not change on its own.
     public var transcript = ""
     /// Words that may still change.
