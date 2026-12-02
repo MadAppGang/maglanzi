@@ -1,5 +1,4 @@
 # 04 · Reverse-Engineering Methodology
-> 🌐 [中文](04-methodology.zh.md)
 
 > Records **how this was reverse-engineered**, so the whole process is reproducible and auditable.
 > The conclusions themselves are in [02-vibekey-protocol.md](02-vibekey-protocol.md); this document is about the process.
@@ -478,7 +477,7 @@ index 2 → 81 06 50 11 | 02 | 01 01 02 29
 index 3 → 81 06 50 11 | 03 | 01 01 02 46
 index 4 → 81 06 50 11 | 04 | 01 01 02 4f
 index 5 → 81 06 50 11 | 05 | 01 01 02 2a
-index 6 → 81 06 50 11 | 06 | 00 …            ← 未使用
+index 6 → 81 06 50 11 | 06 | 00 …            ← unused
 ```
 
 **The static analysis and the device replies match byte for byte.** Two independent lines of evidence

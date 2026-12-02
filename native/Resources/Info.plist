@@ -1,18 +1,25 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-<key>CFBundleExecutable</key><string>Olanzi</string>
-<key>CFBundleIdentifier</key><string>com.mrcroxx.olanzi</string>
-<key>CFBundleName</key><string>Olanzi</string>
-<key>CFBundleDisplayName</key><string>Olanzi</string>
+<key>CFBundleExecutable</key><string>Molanzi</string>
+<key>CFBundleIdentifier</key><string>com.madappgang.molanzi</string>
+<key>CFBundleName</key><string>Molanzi</string>
+<key>CFBundleDisplayName</key><string>Molanzi</string>
 <key>CFBundleDevelopmentRegion</key><string>en</string>
-<key>CFBundleLocalizations</key><array><string>en</string><string>zh-Hans</string></array>
+<key>CFBundleLocalizations</key><array><string>en</string></array>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.1.0</string>
-<key>CFBundleVersion</key><string>1</string>
+<key>CFBundleShortVersionString</key><string>1.0.0</string>
+<key>CFBundleVersion</key><string>2</string>
 <key>CFBundleIconFile</key><string>AppIcon</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>LSUIElement</key><true/>
 <key>NSHighResolutionCapable</key><true/>
+<key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
+<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Molanzi turns your dictation into text on this Mac.</string>
+	<key>NSMicrophoneUsageDescription</key><string>Molanzi records your voice only while you use a dictation action.</string>
+<key>NSAudioCaptureUsageDescription</key><string>Molanzi records the other participants' voices from this Mac's sound only while you record a meeting.</string>
+<key>NSCalendarsFullAccessUsageDescription</key><string>Molanzi reads your calendar events to name recorded meetings and list who attended.</string>
+<key>NSAppleEventsUsageDescription</key><string>Molanzi runs the scripts and shortcuts you assign to your device.</string>
 <key>NSPrincipalClass</key><string>NSApplication</string>
 </dict></plist>

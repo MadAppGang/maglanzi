@@ -1,5 +1,4 @@
 # 03 · vibekey.py Tool Manual
-> 🌐 [中文](03-tool-manual.zh.md)
 
 > One file, zero third-party dependencies, talks to the hardware directly.
 > Source: [vibekey.py](../vibekey.py)
@@ -29,12 +28,12 @@ Since macOS 10.15, reading a keyboard-class HID interface requires explicit user
 **What happens when the permission is not granted?**
 
 ```
-13:33:54.756 ✗ 打不开 AU05  输入接口  无权限 (kIOReturnNotPermitted)
+13:33:54.756 ✗ cannot open AU05  input interface  no permission (kIOReturnNotPermitted)
 
-  ⚠ 输入接口没打开，按 Vibe Key 不会有任何输出！
-    请到 系统设置 → 隐私与安全性 → 输入监控，
-    把你运行本程序的终端（如 iTerm2）打开，然后重启终端。
-    （程序会持续重试，权限开放后会自动接上）
+  ⚠ The input interface is not open: pressing the Vibe Key will print nothing!
+    Go to System Settings → Privacy & Security → Input Monitoring,
+    enable the terminal running this program (e.g. iTerm2), then restart the terminal.
+    (The program keeps retrying and connects once permission is granted.)
 ```
 
 The program **does not fail silently** — this is deliberate (early versions skipped quietly, so "pressed but nothing happened" had no traceable cause).
@@ -69,24 +68,24 @@ python3 vibekey.py --set-key 0=enter --set-key 2=0x04    # change several at onc
 In configuration mode the **log is automatically muted**; only the result table is printed:
 
 ```
-  设备端按键配置（index 0-5 = 六个控件）
+  On-device key configuration (index 0-5 = six controls)
 
-  index     控件               类型           键码
+  index     control          type         key code
   ──────────────────────────────────────────────────────────
-  0         键 1 (上)          按键           F13 0x68
-  1         键 2 (中)          按键           Enter 0x28
-  2         键 3 (下)          按键           Esc 0x29
-  3         旋钮 按下            按键           PrintScreen 0x46
-  4         旋钮 → 右拧          按键           →右方向键 0x4F
-  5         旋钮 ← 左拧          按键           Backspace 0x2A
+  0         Key 1 (top)      key          F13 0x68
+  1         Key 2 (middle)   key          Enter 0x28
+  2         Key 3 (bottom)   key          Esc 0x29
+  3         Knob press       key          PrintScreen 0x46
+  4         Knob → right     key          →RightArrow 0x4F
+  5         Knob ← left      key          Backspace 0x2A
 ```
 
 `--set-key` **automatically reads the old value → writes the new value → reads back to confirm**:
 
 ```
-  修改设备端按键配置
+  Changing the on-device key configuration
 
-  0  键 1 (上)        F13                    →  0x01 (无效码/未配置) 0x01   ✔ 已写入并确认
+  0  Key 1 (top)    F13                    →  0x01 (invalid/unset) 0x01  ✔ written and confirmed
 ```
 
 **The write is persistent** (stored on the device); it survives power-off and reconnection.
@@ -110,7 +109,7 @@ python3 vibekey.py --learn --raw -t 30
 Additionally prints the **raw ciphertext and plaintext** of every frame:
 
 ```
-13:44:21.333 厂商 ← 读 按键快捷功能  00 01 01 02 68
+13:44:21.333 vendor ← read key shortcut function  00 01 01 02 68
                CT 5d 07 5c ae 29 61 af 33 38 90 c4 99 a3 60 aa ad ...
                PT 81 06 50 11 00 01 01 02 68 00 00 00 00 00 00 00 ...
 ```
@@ -174,8 +173,8 @@ Common keycode quick reference:
 ### 4.1 Key events
 
 ```
-13:29:21 按键   ⌨ 键 2 (中)        Enter                      400 ms
-13:29:26 旋钮   ⟳ 旋钮 → 右拧       RightArrow                   4 ms
+13:29:21 key    ⌨ Key 2 (middle) Enter                      400 ms
+13:29:26 knob   ⟳ Knob → right   RightArrow                   4 ms
 ```
 
 | Column | Meaning |
@@ -201,7 +200,7 @@ The program uses **25 ms** as the threshold for automatic classification, so it 
 ### 4.2 Vendor channel events
 
 ```
-13:44:21.333 厂商 ← 读 按键快捷功能  00 01 01 02 68     cmd=0x01 flags=4 len=63
+13:44:21.333 vendor ← read key shortcut function  00 01 01 02 68 cmd=0x01 flags=4 len=63
 ```
 
 - `←` = device reply, `→` = sent by the host
@@ -212,7 +211,7 @@ The program uses **25 ms** as the threshold for automatic classification, so it 
 A typical heartbeat:
 
 ```
-厂商 → 通知/心跳 ctr=2135102066141   cmd=0x0B flags=0 len=63
+vendor → notice/heartbeat ctr=2135102066141 cmd=0x0B flags=0 len=63
 ```
 
 ### 4.3 Session statistics
@@ -220,12 +219,12 @@ A typical heartbeat:
 Printed on exit (`Ctrl-C`, or when `-t` expires):
 
 ```
-  本次会话统计
+  Session statistics
   ────────────────────────────────────────────────
-  按键 Enter                                  3
-  旋钮 RightArrow                             10
-  （保活往返）                                  5
-  时长                                    30.2s
+  key Enter                          3
+  knob RightArrow                    10
+  (keepalive round trips)            5
+  duration                           30.2s
 ```
 
 ---
@@ -255,7 +254,7 @@ python3 vibekey.py --poll 2 --log ~/vibekey.log
 | The screen is scrambled by key characters | Terminal echo | Off by default; it appears only if you use `--echo` |
 | Key 1 does nothing when pressed | **It is the invalid code `0x01`** | Use `--set-key 0=F13` to change it to a useful key |
 | A key change did not take effect | The read-back confirmation failed | Re-run `--keys` to inspect the configuration table; if necessary, write it again with `--set-key` |
-| `--keys` shows `(无回复)` for all six controls | **The Vibe Key itself is powered off** (the dongle is fine) | Press and hold the device's power button to turn it on; see [02 §4](02-vibekey-protocol.md) for why |
+| `--keys` shows `(no reply)` for all six controls | **The Vibe Key itself is powered off** (the dongle is fine) | Press and hold the device's power button to turn it on; see [02 §4](02-vibekey-protocol.md) for why |
 
 ### Emergency recovery
 

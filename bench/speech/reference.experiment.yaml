@@ -1,0 +1,10 @@
+# The strongest cloud models transcribe every recording; reference.py makes the reference from them.
+description: "reference transcripts of recorded dictations"
+bench: ./private/madbench.yaml
+guard_changes:
+  allow: [harness/model]
+variants:
+  - {name: scribe_v3, params: {model: "elevenLabs:scribe_v3"}}
+  - {name: gpt-transcribe, params: {model: "openAI:gpt-transcribe"}}
+  - {name: gpt-4o-transcribe, params: {model: "openAI:gpt-4o-transcribe"}}
+  - {name: gemini-3.5-transcribe, params: {model: "google:gemini-3.5-transcribe"}}

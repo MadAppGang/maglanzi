@@ -1,6 +1,4 @@
 # Reverse Engineering Ulanzi Studio · Phase 1: Scope and Responsibility Boundaries
-> 🌐 [中文](01-ulanzi-studio-scope.zh.md)
-
 > Goal: establish **what Ulanzi Studio actually does, what falls under it, and what does not**, in order to define the scope of an open-source replacement client.
 >
 > Subject: `Ulanzi Studio 3.3.9` on macOS (main executable name `UlanziDeck`)
@@ -15,7 +13,7 @@
 
 ---
 
-> Scope update (2026-09-21): the early standard-HID observations below apply to the state without Studio's dedicated heartbeat. Later testing found that sending this heartbeat from Olanzi stops direct standard-key injection and produces vendor events, requiring host forwarding even for ordinary keys. Original records are retained; see [07 §4](07-heartbeat-investigation.md) for the new comparison and field definitions.
+> Scope update (2026-09-21): the early standard-HID observations below apply to the state without Studio's dedicated heartbeat. Later testing found that sending this heartbeat from Molanzi stops direct standard-key injection and produces vendor events, requiring host forwarding even for ordinary keys. Original records are retained; see [07 §4](07-heartbeat-investigation.md) for the new comparison and field definitions.
 
 ## 0. Conclusions at a Glance (read this first)
 

@@ -1,4 +1,4 @@
-"""真实本机 HTTP 服务的同源保护与演示工作流验证。"""
+"""Same-origin protection and demo workflow tests against the real local HTTP service."""
 import http.client
 import json
 import tempfile
@@ -6,17 +6,17 @@ import threading
 import unittest
 from pathlib import Path
 
-from olanzi import OlanziServer
-from olanzi_device import DeviceWorker
+from molanzi import MolanziServer
+from molanzi_device import DeviceWorker
 
 
 class ServerTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.temp = tempfile.TemporaryDirectory()
-        Path(cls.temp.name, "index.html").write_text("<title>Olanzi</title>")
+        Path(cls.temp.name, "index.html").write_text("<title>Molanzi</title>")
         cls.worker = DeviceWorker(demo=True)
-        cls.server = OlanziServer(("127.0.0.1", 0), cls.worker, cls.temp.name)
+        cls.server = MolanziServer(("127.0.0.1", 0), cls.worker, cls.temp.name)
         cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
         cls.thread.start()
         cls.port = cls.server.server_port
@@ -84,7 +84,7 @@ class ServerTests(unittest.TestCase):
         self.assertIn("state", result)
 
     def test_paths_do_not_expose_source_or_allow_get_writes(self):
-        for path in ("/../vibekey.py", "/%2e%2e/vibekey.py", "/olanzi.py", "/api/apply"):
+        for path in ("/../vibekey.py", "/%2e%2e/vibekey.py", "/molanzi.py", "/api/apply"):
             self.assertEqual(self.request("GET", path)[0], 404)
         self.assertEqual(self.request("GET", "/")[0], 200)
 

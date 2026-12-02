@@ -1,0 +1,15 @@
+# One variant per local model, and two controls that run no model.
+description: "which local text model cleans up dictated speech best"
+bench: ./private/madbench.yaml
+guard_changes:
+  allow: [harness/model]
+variants:
+  - {name: gemma-4-e4b, params: {model: gemma-4-e4b}}
+  - {name: nemotron-3.5-bolt-e4b, params: {model: nemotron-3.5-bolt-e4b}}
+  - {name: qwen3.5-4b, params: {model: qwen3.5-4b}}
+  - {name: gemma-4-e2b, params: {model: gemma-4-e2b}}
+  - {name: gemma-4-26b-a4b, params: {model: gemma-4-26b-a4b}}
+  - {name: lfm3-1.7b, params: {model: lfm3-1.7b}}
+  - {name: nemotron-3-nano-4b, params: {model: nemotron-3-nano-4b}}
+  - {name: raw, params: {model: raw}}
+  - {name: oracle, params: {model: oracle}}

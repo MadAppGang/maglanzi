@@ -11,7 +11,7 @@ const profile = () => ({
   device: "AU05",
   keys: DEFAULT_CODES.map((code, index) => ({ index, code })),
 });
-test("键码表没有重复，并严格限制已知键盘 usage", () => {
+test("key code table has no duplicates and is limited to known keyboard usages", () => {
   assert.equal(new Set(KEYCODES.map((k) => k.code)).size, KEYCODES.length);
   const allowed = [
     0,
@@ -28,13 +28,13 @@ test("键码表没有重复，并严格限制已知键盘 usage", () => {
   for (const code of [-1, 2, 3, 100, 102, 116, 255, 256, "104", null, NaN])
     assert.equal(validCode(code), false);
 });
-test("配置导入按控件索引排序且不修改原文件", () => {
+test("profile import sorts by control index and leaves the source untouched", () => {
   const value = profile();
   value.keys.reverse();
   assert.deepEqual(parseProfile(value), DEFAULT_CODES);
   assert.equal(value.keys[0].index, 5);
 });
-test("畸形配置、重复控件、媒体码、版本漂移一律拒绝", () => {
+test("malformed profiles, duplicate controls, media codes and version drift are all rejected", () => {
   for (const value of [
     null,
     [],

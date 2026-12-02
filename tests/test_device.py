@@ -1,4 +1,4 @@
-"""协议确认、并发隔离和持久写入失败的回归验证。"""
+"""Regression tests for protocol acknowledgements, concurrency isolation and persistent write failures."""
 import ctypes
 import threading
 import time
@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 import unittest
 
-from olanzi_device import (ALLOWED_CODES, DEFAULT_CODES, DemoTransport, DeviceController,
+from molanzi_device import (ALLOWED_CODES, DEFAULT_CODES, DemoTransport, DeviceController,
                            DeviceError, DeviceWorker, MacHIDTransport,
                            matches_reply, parse_entries, STUDIO_HEARTBEAT)
 
@@ -44,7 +44,7 @@ class RecordingTransport(DemoTransport):
         self.threads.add(threading.get_ident())
         self.requests.append(request)
         if access == 0x14 and index == self.fail_index:
-            raise DeviceError("模拟写确认丢失")
+            raise DeviceError("simulated lost write acknowledgement")
         if access == 0x14 and self.mismatch:
             return bytes([0x81, 6, 0x50, access, index])
         return super().exchange(request, access, index, timeout)
@@ -85,7 +85,7 @@ class DeviceTests(unittest.TestCase):
 
     def test_partial_failure_reports_actual_readback(self):
         self.transport.fail_index = 1
-        with self.assertRaisesRegex(DeviceError, "部分改动可能已生效"):
+        with self.assertRaisesRegex(DeviceError, "some changes may have taken effect"):
             self.device.dispatch("apply", self.payload([(0, 0x68), (1, 0x69)]))
         state = self.device.snapshot()
         self.assertEqual(state["keys"][0]["code"], 0x68)
@@ -95,7 +95,7 @@ class DeviceTests(unittest.TestCase):
 
     def test_refresh_timeout_keeps_receiver_and_heartbeat_for_recovery(self):
         original = self.transport.exchange
-        self.transport.exchange = lambda *_args, **_kwargs: (_ for _ in ()).throw(DeviceError("读取超时"))
+        self.transport.exchange = lambda *_args, **_kwargs: (_ for _ in ()).throw(DeviceError("read timed out"))
         with self.assertRaises(DeviceError):
             self.device.dispatch("refresh")
         state = self.device.snapshot()
@@ -113,14 +113,14 @@ class DeviceTests(unittest.TestCase):
 
         def exchange(request, access, index, timeout=1.3):
             if access == 0x11 and wrote[0]:
-                raise DeviceError("模拟本体暂时无回复")
+                raise DeviceError("simulated temporary device silence")
             result = original(request, access, index, timeout)
             if access == 0x14:
                 wrote[0] = True
             return result
 
         self.transport.exchange = exchange
-        with self.assertRaisesRegex(DeviceError, "部分改动可能已生效"):
+        with self.assertRaisesRegex(DeviceError, "some changes may have taken effect"):
             self.device.dispatch("apply", self.payload([(0, 0x68), (1, 0x69)]))
         state = self.device.snapshot()
         self.assertTrue(state["connected"])
@@ -135,7 +135,7 @@ class DeviceTests(unittest.TestCase):
         self.assertEqual(state["keys"][1]["code"], 0x28)
 
     def test_reconnect_status_timeout_does_not_keep_stale_online_flag(self):
-        self.transport.query_online = lambda: (_ for _ in ()).throw(DeviceError("状态超时"))
+        self.transport.query_online = lambda: (_ for _ in ()).throw(DeviceError("status timed out"))
         with self.assertRaises(DeviceError):
             self.device.dispatch("connect")
         self.assertTrue(self.device.snapshot()["connected"])
@@ -143,7 +143,7 @@ class DeviceTests(unittest.TestCase):
 
     def test_ack_without_actual_write_is_not_success(self):
         self.transport.mismatch = True
-        with self.assertRaisesRegex(DeviceError, "回读与目标键码不一致"):
+        with self.assertRaisesRegex(DeviceError, "readback does not match the target key code"):
             self.device.dispatch("apply", self.payload([(0, 0x68)]))
         self.assertEqual(self.device.snapshot()["keys"][0]["code"], 1)
 
@@ -195,7 +195,7 @@ class DeviceTests(unittest.TestCase):
 
     def test_body_recovers_after_status_timeout_without_closing_receiver(self):
         original = self.transport.query_online
-        self.transport.query_online = lambda: (_ for _ in ()).throw(DeviceError("状态超时"))
+        self.transport.query_online = lambda: (_ for _ in ()).throw(DeviceError("status timed out"))
         with self.assertRaises(DeviceError):
             self.device.dispatch("tick")
         self.assertTrue(self.device.snapshot()["connected"])
@@ -223,7 +223,7 @@ class DeviceTests(unittest.TestCase):
         self.assertEqual(self.device.snapshot()["keys"][0]["code"], 1)
 
     def test_safe_key_whitelist_matches_existing_tool(self):
-        # AST 读取常量，避免测试在非 macOS 环境加载 IOKit。
+        # Read constants via AST so tests never load IOKit off macOS.
         import ast
         from pathlib import Path
         tree = ast.parse((Path(__file__).resolve().parents[1] / "vibekey.py").read_text())
@@ -294,7 +294,7 @@ class NativeLifecycleTests(unittest.TestCase):
     def test_only_vendor_interface_opens_and_every_reference_is_released(self):
         api, events = self.fake_api({1: 1, 2: 0xFFFC, 3: 0xC})
         transport = MacHIDTransport()
-        with patch.dict("sys.modules", {"vibekey": api}), patch("olanzi_device.sys.platform", "darwin"):
+        with patch.dict("sys.modules", {"vibekey": api}), patch("molanzi_device.sys.platform", "darwin"):
             transport.open()
             self.assertEqual([event for event in events if event[0] == "open"], [("open", 102)])
             self.assertIn(("removal-callback", 3), events)
@@ -313,8 +313,8 @@ class NativeLifecycleTests(unittest.TestCase):
 
     def test_multiple_receivers_are_rejected_without_opening_any(self):
         api, events = self.fake_api({1: 0xFFFC, 2: 0xFFFC})
-        with patch.dict("sys.modules", {"vibekey": api}), patch("olanzi_device.sys.platform", "darwin"):
-            with self.assertRaisesRegex(DeviceError, "只连接一个"):
+        with patch.dict("sys.modules", {"vibekey": api}), patch("molanzi_device.sys.platform", "darwin"):
+            with self.assertRaisesRegex(DeviceError, "Connect only one"):
                 MacHIDTransport().open()
         self.assertFalse(any(event[0] == "open" for event in events))
         self.assertIn(("release-cf", 101), events)
@@ -322,8 +322,8 @@ class NativeLifecycleTests(unittest.TestCase):
 
     def test_open_permission_failure_is_explicit_and_releases_device(self):
         api, events = self.fake_api({1: 0xFFFC}, 0xE00002E2)
-        with patch.dict("sys.modules", {"vibekey": api}), patch("olanzi_device.sys.platform", "darwin"):
-            with self.assertRaisesRegex(DeviceError, "无权限.*输入监控"):
+        with patch.dict("sys.modules", {"vibekey": api}), patch("molanzi_device.sys.platform", "darwin"):
+            with self.assertRaisesRegex(DeviceError, "Permission denied.*Input Monitoring"):
                 MacHIDTransport().open()
         self.assertIn(("release-cf", 101), events)
         self.assertFalse(any(event[0] == "schedule" for event in events))
@@ -332,8 +332,8 @@ class NativeLifecycleTests(unittest.TestCase):
         api, events = self.fake_api({1: 0xFFFC, 2: 1})
         lookup = api.prop_int
         api.prop_int = lambda dev, key: lookup(dev, key) if dev == 101 else (
-            (_ for _ in ()).throw(RuntimeError("模拟属性异常")))
-        with patch.dict("sys.modules", {"vibekey": api}), patch("olanzi_device.sys.platform", "darwin"):
+            (_ for _ in ()).throw(RuntimeError("simulated property error")))
+        with patch.dict("sys.modules", {"vibekey": api}), patch("molanzi_device.sys.platform", "darwin"):
             with self.assertRaises(RuntimeError):
                 MacHIDTransport().open()
         self.assertIn(("release-cf", 101), events)
@@ -374,8 +374,8 @@ class ProtocolTests(unittest.TestCase):
             cf=SimpleNamespace(CFRunLoopRunInMode=runloop),
             iok=SimpleNamespace(IOHIDDeviceSetReport=lambda dev, kind, rid, buf, size:
                                 sent.append((clock[0], bytes(buf[:size]))) or 0))
-        with patch("olanzi_device.time.monotonic", side_effect=lambda: clock[0]):
-            with self.assertRaisesRegex(DeviceError, "回复超时"):
+        with patch("molanzi_device.time.monotonic", side_effect=lambda: clock[0]):
+            with self.assertRaisesRegex(DeviceError, "reply timed out"):
                 transport.exchange(bytes([1, 6, 0x50, 1, 0]), 0x11, 0, timeout=2.2)
         heartbeats = [(timestamp, wire) for timestamp, wire in sent if wire[1:6] == STUDIO_HEARTBEAT]
         self.assertEqual(len(heartbeats), 3)
@@ -429,7 +429,7 @@ class ProtocolTests(unittest.TestCase):
                                        iok=SimpleNamespace(IOHIDDeviceSetReport=lambda *_args: 0))
         transport.pump = lambda _duration=0.01: transport.frames.append(
             bytes([0x81, 6, 0x50, 0x14, 1]))
-        with self.assertRaisesRegex(DeviceError, "回复超时"):
+        with self.assertRaisesRegex(DeviceError, "reply timed out"):
             transport.exchange(bytes([1, 6, 0x50, 4, 2, 1, 1, 2, 0x68]), 0x14, 2, timeout=0.005)
 
     def test_callback_only_decrypts_seven_complete_blocks(self):
@@ -449,7 +449,7 @@ class ProtocolTests(unittest.TestCase):
         self.assertIsNone(transport.callback_error)
         data = (ctypes.c_uint8 * 63)()
         transport._on_report(None, 0, None, 0, 0x55, data, 63)
-        self.assertIn("HID 回调处理失败", transport.callback_error)
+        self.assertIn("HID callback failed", transport.callback_error)
 
 
 if __name__ == "__main__":

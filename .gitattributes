@@ -1,2 +1,2 @@
-# 原始终端证据保留输出中的空白，不对日志应用代码空白规则。
+# Raw terminal evidence keeps its output whitespace; code whitespace rules do not apply to logs.
 docs/evidence/*.log -whitespace

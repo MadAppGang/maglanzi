@@ -1,10 +1,10 @@
-"""Mac Fn 桥接回归：全部使用替身，不向当前桌面发送按键。"""
+"""Mac Fn bridge regressions: all doubles, no keys are sent to the current desktop."""
 import ctypes
 import types
 import unittest
 from unittest.mock import Mock, patch
 
-from olanzi_fn import FnBridge, MacFnBackend, FN_FLAG, decode_fn_report, fn_event_flags
+from molanzi_fn import FnBridge, MacFnBackend, FN_FLAG, decode_fn_report, fn_event_flags
 
 
 PRESS = bytes([0, 0, 1, 0, 0, 0, 0, 0])
@@ -28,7 +28,7 @@ class FakeBackend:
 
     def open(self, on_report, on_lost):
         if self.fail_open:
-            raise RuntimeError("测试输入接口不可用")
+            raise RuntimeError("test input interface unavailable")
         self.on_report, self.on_lost = on_report, on_lost
         self.opened = True
         self.opens += 1
@@ -39,7 +39,7 @@ class FakeBackend:
 
     def post_fn(self, pressed):
         if not pressed and self.fail_up:
-            raise RuntimeError("测试释放失败")
+            raise RuntimeError("test release failed")
         self.posted.append(pressed)
 
 
@@ -93,18 +93,18 @@ class BridgeTests(unittest.TestCase):
 
     def test_removal_and_callback_failure_release_without_throwing(self):
         self.native.on_report(3, PRESS)
-        self.native.on_lost("设备拔出")
+        self.native.on_lost("device unplugged")
         self.assertEqual(self.native.posted, [True, False])
         self.bridge.pump()
         self.assertFalse(self.bridge.snapshot()["active"])
-        self.assertIn("拔出", self.bridge.snapshot()["error"])
+        self.assertIn("unplugged", self.bridge.snapshot()["error"])
         self.assertEqual(self.native.closes, 1)
 
     def test_bad_report_object_is_contained(self):
         self.native.on_report(3, PRESS)
         self.native.on_report(3, None)
         self.assertEqual(self.native.posted, [True, False])
-        self.assertIn("报文处理失败", self.bridge.snapshot()["error"])
+        self.assertIn("report handling failed", self.bridge.snapshot()["error"])
 
     def test_permission_denial_and_retry_no_automatic_prompts(self):
         self.bridge.close()
@@ -134,7 +134,7 @@ class BridgeTests(unittest.TestCase):
         self.bridge.set_enabled(False)
         self.assertTrue(self.bridge.snapshot()["pressed"])
         self.assertTrue(self.native.opened)
-        self.assertIn("松开", self.bridge.snapshot()["error"])
+        self.assertIn("release", self.bridge.snapshot()["error"])
         self.native.fail_up = False
         self.bridge.pump()
         self.assertFalse(self.bridge.snapshot()["pressed"])
@@ -149,7 +149,7 @@ class BridgeTests(unittest.TestCase):
         def fail_once(pressed):
             attempts.append(pressed)
             if not pressed and len(attempts) == 1:
-                raise RuntimeError("一次性释放失败")
+                raise RuntimeError("one-time release failure")
             original_post(pressed)
 
         self.native.post_fn = fail_once
@@ -162,16 +162,16 @@ class BridgeTests(unittest.TestCase):
 
     def test_close_persistent_release_failure_is_bounded_and_visible(self):
         self.native.on_report(3, PRESS)
-        self.native.post_fn = Mock(side_effect=RuntimeError("持续释放失败"))
+        self.native.post_fn = Mock(side_effect=RuntimeError("persistent release failure"))
         state = self.bridge.close()
         self.assertEqual(self.native.post_fn.call_count, 3)
         self.assertTrue(state["pressed"])
-        self.assertIn("松开", state["error"])
+        self.assertIn("release", state["error"])
         self.assertTrue(self.native.opened)
 
     def test_reports_after_removal_or_disable_cannot_repress_fn(self):
         self.native.on_report(3, PRESS)
-        self.native.on_lost("设备断开")
+        self.native.on_lost("device disconnected")
         self.native.on_report(3, PRESS)
         self.bridge.set_enabled(False)
         self.native.on_report(3, PRESS)
@@ -182,20 +182,20 @@ class BridgeTests(unittest.TestCase):
         self.bridge.close()
         self.native.fail_open = True
         self.bridge.synchronize(True, True)
-        self.assertIn("不可用", self.bridge.snapshot()["error"])
+        self.assertIn("unavailable", self.bridge.snapshot()["error"])
         self.native.fail_open = False
         self.bridge.set_enabled(True)
         self.assertTrue(self.bridge.snapshot()["active"])
 
     def test_no_idle_timeout_cuts_off_long_press(self):
         self.native.on_report(3, PRESS)
-        with patch("olanzi_fn.time.monotonic", return_value=1e12):
+        with patch("molanzi_fn.time.monotonic", return_value=1e12):
             self.bridge.pump()
         self.assertEqual(self.native.posted, [True])
         self.assertTrue(self.bridge.snapshot()["pressed"])
 
     def test_disabled_and_demo_never_load_native_libraries(self):
-        with patch("olanzi_fn.MacFnBackend", side_effect=AssertionError("不应访问硬件")):
+        with patch("molanzi_fn.MacFnBackend", side_effect=AssertionError("must not access hardware")):
             bridge = FnBridge()
             bridge.synchronize(True, True)
             bridge.pump()
@@ -242,15 +242,15 @@ class NativeBoundaryTests(unittest.TestCase):
 
     def test_native_callback_catches_consumer_exceptions_and_io_errors(self):
         backend = self.make_backend()
-        backend.on_report.side_effect = RuntimeError("回调测试失败")
-        backend.on_lost.side_effect = RuntimeError("二次异常")
+        backend.on_report.side_effect = RuntimeError("callback test failure")
+        backend.on_lost.side_effect = RuntimeError("secondary exception")
         report = (ctypes.c_uint8 * 8).from_buffer_copy(PRESS)
         backend._on_report(None, 0, 10, 0, 3, report, 8)
-        self.assertIn("回调测试失败", backend.callback_error)
+        self.assertIn("callback test failure", backend.callback_error)
         backend._on_report(None, 1, 10, 0, 3, report, 8)
         self.assertIn("0x00000001", backend.callback_error)
         backend._on_remove(None, 0, 10)
-        self.assertIn("断开", backend.callback_error)
+        self.assertIn("disconnected", backend.callback_error)
 
     def test_stale_native_removal_cannot_remove_a_new_device_handle(self):
         backend = self.make_backend()
@@ -278,7 +278,7 @@ class NativeBoundaryTests(unittest.TestCase):
     def test_event_is_released_even_if_post_fails(self):
         backend = self.make_backend()
         backend.cg.CGEventSourceFlagsState.return_value = 0
-        backend.cg.CGEventPost.side_effect = RuntimeError("发送失败")
+        backend.cg.CGEventPost.side_effect = RuntimeError("send failed")
         with self.assertRaises(RuntimeError):
             backend.post_fn(True)
         backend.api.cf.CFRelease.assert_called_once_with(40)
@@ -297,8 +297,8 @@ class NativeBoundaryTests(unittest.TestCase):
 
     def test_cleanup_continues_after_native_close_failure(self):
         backend = self.make_backend()
-        backend.api.iok.IOHIDDeviceClose.side_effect = RuntimeError("关闭失败")
-        with self.assertRaisesRegex(RuntimeError, "资源清理失败"):
+        backend.api.iok.IOHIDDeviceClose.side_effect = RuntimeError("close failed")
+        with self.assertRaisesRegex(RuntimeError, "resource cleanup failed"):
             backend.close()
         self.assertEqual([call.args[0] for call in backend.api.cf.CFRelease.call_args_list], [10, 20])
         self.assertIsNone(backend.dev)
@@ -309,7 +309,7 @@ class NativeBoundaryTests(unittest.TestCase):
         backend.dev = backend.source = None
         backend._candidates = Mock(return_value=[10])
         backend.api.iok.IOHIDDeviceOpen.return_value = 0xE00002E2
-        with self.assertRaisesRegex(RuntimeError, "输入监控"):
+        with self.assertRaisesRegex(RuntimeError, "Input Monitoring"):
             backend.open(Mock(), Mock())
         backend.api.cf.CFRelease.assert_called_once_with(10)
         backend.api.iok.IOHIDDeviceScheduleWithRunLoop.assert_not_called()
@@ -318,7 +318,7 @@ class NativeBoundaryTests(unittest.TestCase):
         backend = self.make_backend()
         backend.dev = backend.source = None
         backend._candidates = Mock(return_value=[10, 11])
-        with self.assertRaisesRegex(RuntimeError, "恰好一个"):
+        with self.assertRaisesRegex(RuntimeError, "exactly one"):
             backend.open(Mock(), Mock())
         self.assertEqual([call.args[0] for call in backend.api.cf.CFRelease.call_args_list], [10, 11])
         backend.api.iok.IOHIDDeviceOpen.assert_not_called()
@@ -330,7 +330,7 @@ class NativeBoundaryTests(unittest.TestCase):
         backend._candidates = Mock(return_value=[10])
         backend.api.iok.IOHIDDeviceOpen.return_value = 0
         backend.cg.CGEventSourceCreate.return_value = None
-        with self.assertRaisesRegex(RuntimeError, "事件源"):
+        with self.assertRaisesRegex(RuntimeError, "event source"):
             backend.open(Mock(), Mock())
         backend.cg.CGEventSourceCreate.assert_called_once_with(-1)
         backend.api.iok.IOHIDDeviceClose.assert_called_once_with(10, 0)

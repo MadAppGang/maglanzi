@@ -15,7 +15,7 @@ concurrency:
 jobs:
   macos:
     name: Native app, protocols, docs and DMG
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -38,11 +38,11 @@ jobs:
           git diff --check HEAD^ HEAD
       - name: Build and verify app and DMG
         env:
-          OLANZI_SIGNING_IDENTITY: '-'
+          MOLANZI_SIGNING_IDENTITY: '-'
         run: make release
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: Olanzi-macOS-CI
-          path: build/Olanzi-*.dmg
+          name: Molanzi-macOS-CI
+          path: build/Molanzi-*.dmg
           if-no-files-found: error
           retention-days: 7

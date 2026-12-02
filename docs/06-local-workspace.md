@@ -1,7 +1,5 @@
 # 06 · Legacy Local Workspace Prototype
 
-> 🌐 [中文](06-local-workspace.zh.md)
-
 > 📚 Docs set: [README](../README.md) · [01 Scope](01-ulanzi-studio-scope.md) · [02 Protocol](02-vibekey-protocol.md) · [03 Tool Manual](03-tool-manual.md) · [04 Methodology](04-methodology.md) · [05 Verification Log](05-verification-log.md) · **06 Workspace** · [07 Heartbeat](07-heartbeat-investigation.md) · [08 Mac Fn](08-mac-fn.md) · [09 Native macOS](09-native-macos.md) · [10 Input Runtime](10-input-runtime.md)
 
 > This document retains the legacy Python/browser workspace and daemon instructions. The current product entry point is **[09 · Native Swift macOS App](09-native-macos.md)**. Commands, web pages, terminal permissions, and settings files below apply only to the legacy prototype, not to running the native app.
@@ -27,7 +25,7 @@ This legacy prototype explored interaction for a lightweight local Studio altern
 Run from the repository root on macOS with Python 3:
 
 ```bash
-python3 olanzi.py
+python3 molanzi.py
 ```
 
 The service runs in the foreground in the current terminal and opens [http://127.0.0.1:8765](http://127.0.0.1:8765) in your browser. All interface assets come from this repository; no account, CDN, or third-party Python package is required. The HTTP service binds to loopback and validates the request host and mutation origin. The browser talks to this service; the service uses system IOKit to access the vendor HID interface.
@@ -39,13 +37,13 @@ The service runs in the foreground in the current terminal and opens [http://127
 
 ```bash
 # Do not open a browser automatically
-python3 olanzi.py --no-browser
+python3 molanzi.py --no-browser
 
 # Select another local port
-python3 olanzi.py --port 8766
+python3 molanzi.py --port 8766
 
 # Preview with an isolated simulated device; never accesses hardware
-python3 olanzi.py --demo
+python3 molanzi.py --demo
 ```
 
 Demo mode is explicitly marked in the interface. Simulated reads, writes, and connection states do not establish real hardware behavior. The service does not silently fall back to demo mode when hardware access fails.
@@ -56,20 +54,20 @@ The terminal key monitor in [03 · Tool Manual](03-tool-manual.md) opens the key
 
 ```bash
 # Start manually in the background without opening a browser
-python3 olanzi.py daemon start
+python3 molanzi.py daemon start
 
 # Show background process status and the log location
-python3 olanzi.py daemon status
+python3 molanzi.py daemon status
 
 # Stop the background process managed by this project
-python3 olanzi.py daemon stop
+python3 molanzi.py daemon stop
 ```
 
-After startup, open the [local workspace](http://127.0.0.1:8765) manually. The background process continues after closing the terminal or browser. It is not a login item or boot service: the project installs no `launchd` service, and you must start it manually after a system restart. Plain `python3 olanzi.py` retains foreground execution and automatic browser opening.
+After startup, open the [local workspace](http://127.0.0.1:8765) manually. The background process continues after closing the terminal or browser. It is not a login item or boot service: the project installs no `launchd` service, and you must start it manually after a system restart. Plain `python3 molanzi.py` retains foreground execution and automatic browser opening.
 
 If an existing foreground service occupies the same port, background startup reports an error without killing or replacing that service. Press Ctrl-C in the original terminal before running the background start command. `daemon status` checks the managed background process; it does not establish that the device itself is online. Check device connection and Fn activity in the page.
 
-Background logs are written to `~/Library/Logs/Olanzi/daemon.log`, and process metadata to `~/Library/Application Support/Olanzi/daemon.json`. Local feature settings remain independently stored in `~/Library/Application Support/Olanzi/settings.json`; starting or stopping the background service neither turns those settings into browser profiles nor deletes on-device mappings.
+Background logs are written to `~/Library/Logs/Molanzi/daemon.log`, and process metadata to `~/Library/Application Support/Molanzi/daemon.json`. Local feature settings remain independently stored in `~/Library/Application Support/Molanzi/settings.json`; starting or stopping the background service neither turns those settings into browser profiles nor deletes on-device mappings.
 
 ### Automatic connection and explicit disconnect
 
@@ -110,17 +108,17 @@ Select Mac Fn from the modifier category in the key picker and apply it to the d
 
 The bridge requires a connected, online device, a running service, and Input Monitoring and Accessibility permissions for the terminal running it. It continues after closing the browser, including in background mode, but stops converting when the service stops. Every control assigned that keycode triggers Fn; multiple physical controls sharing the code cannot be distinguished. This capability is not native device firmware Fn.
 
-The setting lives in `~/Library/Application Support/Olanzi/settings.json`, separately from browser profiles; profile JSON import/export excludes it. Demo mode opens no real input interface and injects no system Fn events. See [08 · Mac Fn](08-mac-fn.md) for press/release behavior, permission steps, and unverified system actions.
+The setting lives in `~/Library/Application Support/Molanzi/settings.json`, separately from browser profiles; profile JSON import/export excludes it. Demo mode opens no real input interface and injects no system Fn events. See [08 · Mac Fn](08-mac-fn.md) for press/release behavior, permission steps, and unverified system actions.
 
 ## 7. Architecture and extension boundaries
 
 | File or directory | Responsibility |
 |---|---|
-| `olanzi.py` | Loopback HTTP entry point, local assets, request validation, browser launch |
-| `olanzi_device.py` | macOS HID transport, demo transport, serialized device worker, state, heartbeat, verified writes |
-| `olanzi_fn.py` | Separate AU05 input interface, permission state, Fn press/release, and release on failure |
-| `olanzi_settings.py` | Independent persistence of the local Fn setting |
-| `olanzi_daemon.py` | Manual background process start, status, and stop, with separate process metadata and logs |
+| `molanzi.py` | Loopback HTTP entry point, local assets, request validation, browser launch |
+| `molanzi_device.py` | macOS HID transport, demo transport, serialized device worker, state, heartbeat, verified writes |
+| `molanzi_fn.py` | Separate AU05 input interface, permission state, Fn press/release, and release on failure |
+| `molanzi_settings.py` | Independent persistence of the local Fn setting |
+| `molanzi_daemon.py` | Manual background process start, status, and stop, with separate process metadata and logs |
 | `web/` | Vanilla HTML / CSS / JavaScript interface, draft mappings, profile storage, browser input test |
 | `vibekey.py` | Existing terminal tools and recovered protocol primitives |
 | `tests/` | Device behavior, HTTP boundary, and frontend validation tests |

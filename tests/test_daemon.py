@@ -1,4 +1,4 @@
-"""后台管理验证：身份核验、端口保护、就绪握手与私有文件。"""
+"""Background service tests: identity checks, port protection, readiness handshake and private files."""
 import contextlib
 import io
 import json
@@ -10,14 +10,14 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
-from olanzi_daemon import DaemonManager, notify_ready
+from molanzi_daemon import DaemonManager, notify_ready
 
 
 class DaemonTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name)
-        self.manager = DaemonManager(self.root / "state", self.root / "logs", self.root / "olanzi.py")
+        self.manager = DaemonManager(self.root / "state", self.root / "logs", self.root / "molanzi.py")
         self.metadata = {"pid": 12345, "port": 8765, "token": "a" * 64, "script": self.manager.script}
         self.output = io.StringIO()
         self.stdout = contextlib.redirect_stdout(self.output)
@@ -38,15 +38,15 @@ class DaemonTests(unittest.TestCase):
     def test_process_identity_requires_repository_path_and_full_nonce(self):
         command = f"/usr/bin/python3 -u {self.manager.script} --daemon-token {self.metadata['token']}"
         for text, expected in ((command, True), (command + "b", False),
-                               (command.replace(self.manager.script, "/other/olanzi.py"), False),
+                               (command.replace(self.manager.script, "/other/molanzi.py"), False),
                                (command.replace("--daemon-token", "--other-token"), False)):
-            with self.subTest(command=text), patch("olanzi_daemon.subprocess.run", return_value=Mock(
+            with self.subTest(command=text), patch("molanzi_daemon.subprocess.run", return_value=Mock(
                     returncode=0, stdout=text)):
                 self.assertEqual(self.manager._matches(self.metadata), expected)
 
     def test_stale_pid_is_never_signaled(self):
         self.save()
-        with patch.object(self.manager, "_matches", return_value=False), patch("olanzi_daemon.os.kill") as kill:
+        with patch.object(self.manager, "_matches", return_value=False), patch("molanzi_daemon.os.kill") as kill:
             self.assertEqual(self.manager.stop(), 0)
             kill.assert_not_called()
         self.assertFalse(self.manager.metadata_path.exists())
@@ -54,23 +54,23 @@ class DaemonTests(unittest.TestCase):
     def test_corrupt_metadata_is_rejected_without_signal(self):
         self.save()
         self.manager.metadata_path.write_text('{"pid": 12345}')
-        with patch("olanzi_daemon.os.kill") as kill:
-            with self.assertRaisesRegex(RuntimeError, "无效"):
+        with patch("molanzi_daemon.os.kill") as kill:
+            with self.assertRaisesRegex(RuntimeError, "invalid"):
                 self.manager.stop()
             kill.assert_not_called()
 
     def test_busy_port_preserves_foreground_process(self):
         with patch.object(self.manager, "_port_available", return_value=False), \
-                patch("olanzi_daemon.subprocess.Popen") as popen, patch("olanzi_daemon.os.kill") as kill:
+                patch("molanzi_daemon.subprocess.Popen") as popen, patch("molanzi_daemon.os.kill") as kill:
             self.assertEqual(self.manager.start(), 1)
             popen.assert_not_called()
             kill.assert_not_called()
-        self.assertIn("端口 8765 已被占用", self.output.getvalue())
+        self.assertIn("Port 8765 is already in use", self.output.getvalue())
 
     def test_start_is_idempotent(self):
         self.save()
         with patch.object(self.manager, "_matches", return_value=True), \
-                patch("olanzi_daemon.subprocess.Popen") as popen:
+                patch("molanzi_daemon.subprocess.Popen") as popen:
             self.assertEqual(self.manager.start(), 0)
             popen.assert_not_called()
 
@@ -78,7 +78,7 @@ class DaemonTests(unittest.TestCase):
         child = Mock(pid=12345)
         with patch.object(self.manager, "_port_available", return_value=True), \
                 patch.object(self.manager, "_wait_ready", return_value=True), \
-                patch("olanzi_daemon.subprocess.Popen", return_value=child) as popen:
+                patch("molanzi_daemon.subprocess.Popen", return_value=child) as popen:
             self.assertEqual(self.manager.start(9876, demo=True), 0)
         metadata = json.loads(self.manager.metadata_path.read_text())
         command = popen.call_args.args[0]
@@ -102,7 +102,7 @@ class DaemonTests(unittest.TestCase):
         child.poll.return_value = None
         with patch.object(self.manager, "_port_available", return_value=True), \
                 patch.object(self.manager, "_wait_ready", return_value=False), \
-                patch("olanzi_daemon.subprocess.Popen", return_value=child), patch("olanzi_daemon.os.kill") as kill:
+                patch("molanzi_daemon.subprocess.Popen", return_value=child), patch("molanzi_daemon.os.kill") as kill:
             self.assertEqual(self.manager.start(), 1)
             child.send_signal.assert_called_once_with(signal.SIGINT)
             kill.assert_not_called()
@@ -114,7 +114,7 @@ class DaemonTests(unittest.TestCase):
         child.wait.side_effect = subprocess.TimeoutExpired("python", 3)
         with patch.object(self.manager, "_port_available", return_value=True), \
                 patch.object(self.manager, "_wait_ready", return_value=False), \
-                patch("olanzi_daemon.subprocess.Popen", return_value=child):
+                patch("molanzi_daemon.subprocess.Popen", return_value=child):
             self.assertEqual(self.manager.start(), 1)
         child.send_signal.assert_called_once_with(signal.SIGINT)
         self.assertTrue(self.manager.metadata_path.exists())
@@ -123,8 +123,8 @@ class DaemonTests(unittest.TestCase):
         child = Mock(pid=12345)
         child.poll.return_value = None
         with patch.object(self.manager, "_port_available", return_value=True), \
-                patch.object(self.manager, "_save", side_effect=OSError("磁盘不可写")), \
-                patch("olanzi_daemon.subprocess.Popen", return_value=child):
+                patch.object(self.manager, "_save", side_effect=OSError("disk not writable")), \
+                patch("molanzi_daemon.subprocess.Popen", return_value=child):
             with self.assertRaises(OSError):
                 self.manager.start()
         child.send_signal.assert_called_once_with(signal.SIGINT)
@@ -133,7 +133,7 @@ class DaemonTests(unittest.TestCase):
     def test_stop_interrupts_only_verified_pid_and_waits_for_exit(self):
         self.save()
         with patch.object(self.manager, "_matches", side_effect=[True, False]), \
-                patch("olanzi_daemon.os.kill") as kill:
+                patch("molanzi_daemon.os.kill") as kill:
             self.assertEqual(self.manager.stop(), 0)
             kill.assert_called_once_with(12345, signal.SIGINT)
         self.assertFalse(self.manager.metadata_path.exists())

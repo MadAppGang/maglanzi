@@ -1,11 +1,11 @@
-"""本机开关持久化和演示隔离。"""
+"""Local switch persistence and demo isolation."""
 import json
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
 
-from olanzi_settings import LocalSettings
+from molanzi_settings import LocalSettings
 
 
 class SettingsTests(unittest.TestCase):
@@ -39,7 +39,7 @@ class SettingsTests(unittest.TestCase):
     def test_failed_atomic_replace_preserves_previous_setting(self):
         settings = LocalSettings(self.path)
         settings.save_fn(False)
-        with patch('olanzi_settings.os.replace', side_effect=OSError('disk full')):
+        with patch('molanzi_settings.os.replace', side_effect=OSError('disk full')):
             with self.assertRaises(OSError):
                 settings.save_fn(True)
         self.assertFalse(settings.fn_enabled)

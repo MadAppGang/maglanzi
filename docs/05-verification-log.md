@@ -1,5 +1,4 @@
 # 05 · Verification Log
-> 🌐 [中文](05-verification-log.zh.md)
 
 > An archive of all measured data, **including the failed attempts**.
 > Conclusions are in [02-vibekey-protocol.md](02-vibekey-protocol.md); the process is in [04-methodology.md](04-methodology.md).
@@ -105,12 +104,12 @@ The user operated freely for about 40 seconds, and 47 presses were captured:
 The user operated once more in their own habitual way:
 
 ```
-13:36:28.960 按键   ⌨ 旋钮 按下    PrintScreen    178 ms
-13:36:32.822 旋钮   ⟳ 旋钮 ← 左拧   Backspace        2 ms
-13:36:33.778 旋钮   ⟳ 旋钮 → 右拧   RightArrow       3 ms
-13:36:35.209 按键   ⌨ 键 1 (上)    ErrorRollOver  132 ms
-13:36:36.164 按键   ⌨ 键 2 (中)    Enter          147 ms
-13:36:36.908 按键   ⌨ 键 3 (下)    Esc             90 ms
+13:36:28.960 key    ⌨ Knob press     PrintScreen                178 ms
+13:36:32.822 knob   ⟳ Knob ← left    Backspace                    2 ms
+13:36:33.778 knob   ⟳ Knob → right   RightArrow                   3 ms
+13:36:35.209 key    ⌨ Key 1 (top)    ErrorRollOver              132 ms
+13:36:36.164 key    ⌨ Key 2 (middle) Enter                      147 ms
+13:36:36.908 key    ⌨ Key 3 (bottom) Esc                         90 ms
 ```
 
 **Identical to Experiment 3.** Mapping confirmed.
@@ -121,7 +120,7 @@ The official configuration read from the device (see §3) matches the mapping de
 
 ```
 index 0..5 →  01  28  29  46  4f  2a
-实验结论   →  01  28  29  46  4f  2a   ✅
+conclusion →  01  28  29  46  4f  2a   ✅
 ```
 
 ---
@@ -139,14 +138,14 @@ index 2 → 81 06 50 11 02 01 01 02 29 00 00 ...
 index 3 → 81 06 50 11 03 01 01 02 46 00 00 ...
 index 4 → 81 06 50 11 04 01 01 02 4f 00 00 ...
 index 5 → 81 06 50 11 05 01 01 02 2a 00 00 ...
-index 6 → 81 06 50 11 06 00 00 00 00 00 00 ...     ← 未使用
-index 7 → 81 06 50 11 07 00 00 00 00 00 00 ...     ← 未使用
+index 6 → 81 06 50 11 06 00 00 00 00 00 00 ...     ← unused
+index 7 → 81 06 50 11 07 00 00 00 00 00 00 ...     ← unused
 ```
 
 **Parsing** (against the setter format recovered from the lldb disassembly):
 
 ```
-81 06 50 11 | index | 01 | num | ⟨类型|sign<<7⟩ ⟨键码⟩ ×num
+81 06 50 11 | index | 01 | num | ⟨type|sign<<7⟩ ⟨key code⟩ ×num
               pt[4]   pt[5] pt[6]   pt[7]        pt[8]
 ```
 
@@ -160,17 +159,17 @@ index 7 → 81 06 50 11 07 00 00 00 00 00 00 ...     ← 未使用
 | 2. Write | `→ 01 06 50 04 00 01 01 02 68` |
 | 3. Write reply | `← 81 06 50 14 00 01 01 02 68 00` (`access=0x14` = write confirmation) |
 | 4. Read back | `81 06 50 11 00 01 01 02 68 00` ✅ **persisted** |
-| 5. **Press the real key** | **Captured `0x68` = F13, 185 ms** ✅✅✅<br>← [line 282 of the raw evidence](evidence/2026-09-21-key-reprogram.log) |
+| 5. **Press the real key** | **Captured `0x68` = F13, 185 ms** ✅✅✅<br>← [line 295 of the raw evidence](evidence/2026-09-21-key-reprogram.log) |
 | 6. Restore | `→ 01 06 50 04 00 01 01 02 01` → read back `[02, 01]` ✅ |
 
 **Also confirmed that the other 5 keys were unaffected**:
 
 ```
-index 1 : 01 01 01 02 28 00    ← 0x28 Enter，未变
-index 2 : 02 01 01 02 29 00    ← 0x29 Esc，未变
-index 3 : 03 01 01 02 46 00    ← 0x46，未变
-index 4 : 04 01 01 02 4f 00    ← 0x4f，未变
-index 5 : 05 01 01 02 2a 00    ← 0x2a，未变
+index 1 : 01 01 01 02 28 00    ← 0x28 Enter, unchanged
+index 2 : 02 01 01 02 29 00    ← 0x29 Esc, unchanged
+index 3 : 03 01 01 02 46 00    ← 0x46, unchanged
+index 4 : 04 01 01 02 4f 00    ← 0x4f, unchanged
+index 5 : 05 01 01 02 2a 00    ← 0x2a, unchanged
 ```
 
 **Conclusion**: With `type=0x02`, the second byte is exactly the HID keycode the device reports. ✅
@@ -179,16 +178,16 @@ index 5 : 05 01 01 02 2a 00    ← 0x2a，未变
 
 ```bash
 $ python3 vibekey.py --keys
-  设备端按键配置（index 0-5 = 六个控件）
+  On-device key configuration (index 0-5 = six controls)
 
-  index     控件               类型           键码
+  index     control          type         key code
   ──────────────────────────────────────────────────────────
-  0         键 1 (上)          按键           0x01 (无效码/未配置) 0x01
-  1         键 2 (中)          按键           Enter 0x28
-  2         键 3 (下)          按键           Esc 0x29
-  3         旋钮 按下            按键           PrintScreen 0x46
-  4         旋钮 → 右拧          按键           →右方向键 0x4F
-  5         旋钮 ← 左拧          按键           Backspace 0x2A
+  0         Key 1 (top)      key          0x01 (invalid/unset) 0x01
+  1         Key 2 (middle)   key          Enter 0x28
+  2         Key 3 (bottom)   key          Esc 0x29
+  3         Knob press       key          PrintScreen 0x46
+  4         Knob → right     key          →RightArrow 0x4F
+  5         Knob ← left      key          Backspace 0x2A
 ```
 
 ---
@@ -202,7 +201,7 @@ $ python3 vibekey.py --keys
 **Result**: During the key-press window the vendor channel carried **heartbeats only**, and **zero key events**.
 
 ```
-13:28:37.660 厂商 → 通知/心跳 ctr=2182346706399   cmd=0x0B flags=0 len=63
+13:28:37.660 vendor → notice/heartbeat ctr=2182346706399 cmd=0x0B flags=0 len=63
 ```
 
 **Conclusion**: **Once detached from Studio, key presses go over standard HID only (interface 2) and never touch the private channel.** ✅
@@ -249,7 +248,7 @@ Sample:
 
 ### 4.4 What the device looks like when it is offline (found during the final regression)
 
-While running the final regression, `--keys` returned `(无回复)` for all six controls. Diagnosis:
+While running the final regression, `--keys` returned `(no reply)` for all six controls. Diagnosis:
 
 **The dongle is alive; the Vibe Key itself is powered off.**
 
@@ -383,13 +382,13 @@ The user additionally noted that the Mac app might lack permissions without a vi
 
 [CONFIRMED] Before these fixes, this local review passed the existing 120 native tests, 84 Python tests, and 3 JavaScript tests. Those passing results did not cover the initial-configuration, queued-save, and mixed-validity profile-collection cases above.
 
-[CONFIRMED] Before the welcome-page change, the fix baseline passed all 131 native tests, `make build` succeeded, and strict `codesign` verification passed for the keychain-certificate-signed build. With the real device online and initialization still failing on unsupported actions, the UI displayed heartbeats as `未运行` (stopped). The `使用出厂键位创建本机配置` button was clickable, and creating its draft enabled control editing. This UI check neither saved the host configuration nor rewrote device mappings; it does not establish active host forwarding or a physical shortcut effect.
+[CONFIRMED] Before the welcome-page change, the fix baseline passed all 131 native tests, `make build` succeeded, and strict `codesign` verification passed for the keychain-certificate-signed build. With the real device online and initialization still failing on unsupported actions, the UI displayed heartbeats as `Stopped`. The `Create Mac Config from Factory Keys` button was clickable, and creating its draft enabled control editing. This UI check neither saved the host configuration nor rewrote device mappings; it does not establish active host forwarding or a physical shortcut effect.
 
-[CONFIRMED] Before the welcome-page change, the real app's accessibility tree and screenshot simultaneously showed the `type=0x03` initialization error, `权限不足：按键转换需要输入监控与辅助功能权限，心跳已暂停。`, and the `打开输入监控设置` button. The device was online and heartbeats were stopped. After the final restart, the original uninitialized state remained; the earlier factory-key draft check had not written a host configuration.
+[CONFIRMED] Before the welcome-page change, the real app's accessibility tree and screenshot simultaneously showed the `type=0x03` initialization error, `Permissions missing: Key conversion requires Input Monitoring and Accessibility. The heartbeat is paused.`, and the `Open Input Monitoring Settings` button. The device was online and heartbeats were stopped. After the final restart, the original uninitialized state remained; the earlier factory-key draft check had not written a host configuration.
 
 [CONFIRMED] After the welcome-page implementation, all 133 native tests passed. New coverage includes requiring both permissions before entering the workspace, returning to the welcome page on revocation while retaining drafts, and bypassing the gate in demo mode. The simultaneous errors and footer authorization entry observed above were an intermediate debugging state before the welcome-page change. The welcome-page version completed `make build` successfully and retained keychain-certificate signing.
 
-[CONFIRMED] The final welcome page's app UI tree and screenshot both confirmed a single standard Olanzi main window. Its content showed `欢迎使用 Olanzi`, two permissions awaiting approval, and the `打开输入监控设置` and `显示 App 位置` controls. There was no key, device, or profile navigation, initialization error, save footer, additional popup, or sheet. The layout was complete; this verifies the welcome interface inside the main window while permissions are missing.
+[CONFIRMED] The final welcome page's app UI tree and screenshot both confirmed a single standard Olanzi main window. Its content showed `Welcome to Olanzi`, two permissions awaiting approval, and the `Open Input Monitoring Settings` and `Show App Location` controls. There was no key, device, or profile navigation, initialization error, save footer, additional popup, or sheet. The layout was complete; this verifies the welcome interface inside the main window while permissions are missing.
 
 Physical forwarding, double-press, and long-press effects still require permission approval and ordered physical actions. Actual system permission revocation and sleep behavior also require separate testing. Record automated regression, UI observations, and actual input effects separately; successful test doubles do not establish that an OS shortcut fired.
 
@@ -430,7 +429,7 @@ This revision retains independent one-second polling but adds the temporary capa
 
 [CONFIRMED] All 139 native tests passed with the capability probe. `make build` and strict signature verification passed, retaining the same keychain Apple Development certificate.
 
-[CONFIRMED] To establish an unapproved baseline for a new process, the old app was quit and Input Monitoring was disabled before starting the new build as PID 81521 at 22:45:32. It logged `HID=1, CGListen=false, ListenProbe=false, CGPost=false, AX=false`, and the UI showed both permissions pending. The user enabled Input Monitoring and reported `已开启，自动打勾了`. The same PID logged `HID=1, CGListen=false, ListenProbe=true, CGPost=false, AX=false` at 22:45:59. At 22:46:05 AX became true while the other values remained unchanged. The PID was verified unchanged, and the real app UI automatically entered the main configuration window without quitting or restarting.
+[CONFIRMED] To establish an unapproved baseline for a new process, the old app was quit and Input Monitoring was disabled before starting the new build as PID 81521 at 22:45:32. It logged `HID=1, CGListen=false, ListenProbe=false, CGPost=false, AX=false`, and the UI showed both permissions pending. The user enabled Input Monitoring and reported "enabled, it got ticked automatically". The same PID logged `HID=1, CGListen=false, ListenProbe=true, CGPost=false, AX=false` at 22:45:59. At 22:46:05 AX became true while the other values remained unchanged. The PID was verified unchanged, and the real app UI automatically entered the main configuration window without quitting or restarting.
 
 This physically verified live UI transitions in the same running process after keyboard-listening capability became available and Accessibility was granted. It is no longer merely a post-restart observation. A complete running-process revocation cycle remains untested, as do actual key output and gesture effects. The device's original type `0x03` still leaves configuration uninitialized, and device mappings were not rewritten.
 
@@ -442,12 +441,12 @@ The user identified a remaining architectural error: an unsupported legacy devic
 - The worker first loads the existing host configuration. If no file exists, it publishes `hostConfigurationMissing=true` without deriving a map from the device or writing a file automatically.
 - The app provides `HostKeymap.defaultKeymap` as an editable draft when the host file is missing. Once permissions are ready, the user can configure it offline. Device readback, connection, and old action types do not determine or replace that draft.
 - Only an explicit successful local save persists the draft and makes it eligible for runtime forwarding and heartbeats. The online-device, permission, and suspension checks still apply. No hardware key-table write is involved.
-- The profile page exposes optional `从设备键位导入` (import device mappings). It validates the entire six-control read-only snapshot before loading a draft; an unsupported action identifies its control and leaves the previous draft intact. Import does not automatically save or activate the result.
+- The profile page exposes optional `Import Device Keys`. It validates the entire six-control read-only snapshot before loading a draft; an unsupported action identifies its control and leaves the previous draft intact. Import does not automatically save or activate the result.
 - An existing valid host file takes precedence. A corrupt or unsupported local file remains preserved and blocks replacement until repaired and the app restarted; a missing file must not be confused with a failed load.
 
 The user explicitly retained double-press and long-press actions and dropped automatic cross-Mac synchronization through the device. The supported transfer workflow exports and imports the full version-2 `HostProfile` JSON, including primary/double/long actions and timing values, then explicitly saves it on the destination Mac. This does not synchronize or rewrite device mappings.
 
-[CONFIRMED] The independent-default-draft revision passed all 143 native tests, `make build` with keychain-certificate signing, and strict signature verification. With the device asleep, the actual app showed one main window with all six default controls editable and no `type=0x03` initialization error. Assigning Enter to a double-press draft displayed `双击 Enter`, establishing offline draft editing. The test edit was then discarded: double press returned to disabled, the undo button became disabled, and the primary action was selected again. The six-key default draft remained pending save, and the real host configuration file still did not exist. No device mappings were written. Physical output, gesture effects, online operation with the legacy `type=0x03` mapping, and running-process permission revocation remain unverified.
+[CONFIRMED] The independent-default-draft revision passed all 143 native tests, `make build` with keychain-certificate signing, and strict signature verification. With the device asleep, the actual app showed one main window with all six default controls editable and no `type=0x03` initialization error. Assigning Enter to a double-press draft displayed `Double: Enter`, establishing offline draft editing. The test edit was then discarded: double press returned to disabled, the undo button became disabled, and the primary action was selected again. The six-key default draft remained pending save, and the real host configuration file still did not exist. No device mappings were written. Physical output, gesture effects, online operation with the legacy `type=0x03` mapping, and running-process permission revocation remain unverified.
 
 
 ### 9.9 Synthetic Fn feedback contaminating the HID state
@@ -468,7 +467,7 @@ A real Fn already held when monitoring starts has an unobservable initial state 
 
 The UI explains action semantics: primary-only Fn is held until release; long-press Fn begins holding after its threshold and ends on release. Primary Fn combined with other gestures, or double-press Fn, is a pulse after gesture recognition. This explanation does not change the confirmed primary-only configuration involved in the failure.
 
-[CONFIRMED] All 151 native tests passed for the second correction. `make build` succeeded with the existing Apple Development certificate. The user subsequently reported `好用了`, confirming that holding and releasing the current default Fn mapping works in use. This is a user-reported physical result; no new-build raw flags log was captured to verify each emitted edge independently. It does not establish all gesture mappings, a counted repeated-hold sequence, actual Mac Fn source PID 0, or real-Fn overlap; those remain unverified.
+[CONFIRMED] All 151 native tests passed for the second correction. `make build` succeeded with the existing Apple Development certificate. The user subsequently reported "it works now", confirming that holding and releasing the current default Fn mapping works in use. This is a user-reported physical result; no new-build raw flags log was captured to verify each emitted edge independently. It does not establish all gesture mappings, a counted repeated-hold sequence, actual Mac Fn source PID 0, or real-Fn overlap; those remain unverified.
 
 
 ### 9.10 Read-only battery status and main-window display
@@ -477,9 +476,9 @@ The UI explains action semantics: primary-only Fn is held until release; long-pr
 
 [CONFIRMED] Studio’s `kwdm.dylib` battery-response handler reads payload bytes 0–1 as little-endian `voltage`, bytes 2–3 as little-endian `battery`, and byte 6 as `charging`. In this sample those fields are 3318, 10, and 1 respectively; payload offsets start at plaintext byte 4. Studio’s UI reads the `battery` integer, forwards it through `deviceBatteryUpdated` to `IconDrawer::setIconForLabel`, bounds it at 100, and selects icon levels at 10/25/50/75. The [disassembly excerpts](evidence/2026-09-21-battery-disassembly.log) establish that this sample reports 10% and charging, with 3318 mV; the percentage is not inferred from voltage.
 
-The main-window implementation displays battery status below the connection state, marks levels at or below 20% in orange, and refreshes every 20 seconds while online. A missing or failed reading is displayed as `电量 —`, while a valid voltage can be shown when percentage alone is unknown. Read errors and update timestamps remain separate from the input runtime; failed reads clear stale values and do not disable Fn. [CONFIRMED] All 158 native tests passed at 23:32:22. `make build`, with the existing Apple Development signing identity explicitly selected, and strict code-signature verification succeeded. The real app’s accessibility tree showed `Vibe Key 已连接 电池电量：10% · 充电中`; its screenshot confirmed an orange reading at the top right without truncation. Integration tests using a fake clock verified the 20-second schedule and that battery failures do not disable Fn; that test coverage does not establish an exactly timed 20-second interval on the physical device. The user’s subsequent confirmation of the default Fn hold/release is recorded in §9.9; this battery check does not add Fn event-log or physical-overlap evidence.
+The main-window implementation displays battery status below the connection state, marks levels at or below 20% in orange, and refreshes every 20 seconds while online. A missing or failed reading is displayed as `Battery —`, while a valid voltage can be shown when percentage alone is unknown. Read errors and update timestamps remain separate from the input runtime; failed reads clear stale values and do not disable Fn. [CONFIRMED] All 158 native tests passed at 23:32:22. `make build`, with the existing Apple Development signing identity explicitly selected, and strict code-signature verification succeeded. The real app’s accessibility tree showed `Vibe Key Connected Battery: 10% · Charging`; its screenshot confirmed an orange reading at the top right without truncation. Integration tests using a fake clock verified the 20-second schedule and that battery failures do not disable Fn; that test coverage does not establish an exactly timed 20-second interval on the physical device. The user’s subsequent confirmation of the default Fn hold/release is recorded in §9.9; this battery check does not add Fn event-log or physical-overlap evidence.
 
-[CONFIRMED] Before quitting the battery-display build for the next UI update, a second accessibility-tree inspection of the same running app showed `20% · 充电中`, following the earlier `10% · 充电中`. This confirms that the visible battery reading refreshed during real operation; the elapsed interval was not measured, so it does not verify an exact 20-second cadence.
+[CONFIRMED] Before quitting the battery-display build for the next UI update, a second accessibility-tree inspection of the same running app showed `20% · Charging`, following the earlier `10% · Charging`. This confirms that the visible battery reading refreshed during real operation; the elapsed interval was not measured, so it does not verify an exact 20-second cadence.
 
 ### 9.11 Device illustration and gesture cards
 

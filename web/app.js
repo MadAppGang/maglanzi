@@ -9,7 +9,7 @@ import {
   parseProfile,
 } from "./keycodes.js";
 
-// 设备状态与键位草稿分开，后台保活刷新不会覆盖尚未应用的编辑。
+// Device state is kept apart from the key-map draft, so background keepalive refreshes never overwrite unapplied edits.
 const state = {
   page: "keymap",
   device: null,
@@ -57,8 +57,8 @@ const escapeHTML = (text) =>
         c
       ],
   );
-// 0x01 的设备值不变，只有本机转换开启后才具有 Fn 语义。
-const labelFor = code => code === 1 && !state.device?.fnBridge?.enabled ? "0x01 · Fn 未启用" : keyLabelFor(code);
+// The device value 0x01 stays the same; it only means Fn once the host-side bridge is enabled.
+const labelFor = code => code === 1 && !state.device?.fnBridge?.enabled ? "0x01 · Fn disabled" : keyLabelFor(code);
 const connected = () => !!state.device?.connected;
 const usable = () =>
   connected() && state.device?.online === true && state.baseline.length === 6;
@@ -68,19 +68,19 @@ const current = (index) =>
     : state.baseline.find((k) => k.index === index)?.code;
 const disabled = (value) => (value ? " disabled" : "");
 const timeLabel = (stamp) => {
-  if (!stamp) return "尚未收到";
+  if (!stamp) return "Not received yet";
   const date = new Date(
     typeof stamp === "number" && stamp < 1e12 ? stamp * 1000 : stamp,
   );
   return Number.isNaN(+date)
-    ? "未知"
+    ? "Unknown"
     : date.toLocaleTimeString("zh-CN", { hour12: false });
 };
 
 function readProfiles() {
   try {
     const parsed = JSON.parse(
-      localStorage.getItem("olanzi.profiles.v1") || "[]",
+      localStorage.getItem("molanzi.profiles.v1") || "[]",
     );
     return Array.isArray(parsed)
       ? parsed
@@ -100,10 +100,10 @@ function readProfiles() {
 }
 function persistProfiles() {
   try {
-    localStorage.setItem("olanzi.profiles.v1", JSON.stringify(state.profiles));
+    localStorage.setItem("molanzi.profiles.v1", JSON.stringify(state.profiles));
     return true;
   } catch {
-    toast("浏览器存储不可用，请导出 JSON 备份。", true);
+    toast("Browser storage is unavailable; export a JSON backup.", true);
     return false;
   }
 }
@@ -142,7 +142,7 @@ async function api(path, payload) {
   const result = await response.json();
   if (!response.ok) {
     if (result.state) state.device = result.state;
-    const error = new Error(result.error || "操作失败，请重试。");
+    const error = new Error(result.error || "The operation failed. Please try again.");
     error.state = result.state;
     throw error;
   }
@@ -184,7 +184,7 @@ function assign(index, code) {
   else state.draft.set(index, code);
   render();
 }
-function profileData(name = "Vibe Key 配置") {
+function profileData(name = "Vibe Key profile") {
   const keys = CONTROLS.map((_, index) => ({ index, code: current(index) }));
   const profile = { version: 1, device: "AU05", name, keys };
   parseProfile(profile);
@@ -192,7 +192,7 @@ function profileData(name = "Vibe Key 配置") {
 }
 function loadProfile(profile) {
   if (!usable()) {
-    toast("请先连接设备，再载入配置。", true);
+    toast("Connect the device before loading a profile.", true);
     return;
   }
   const codes = parseProfile(profile);
@@ -203,7 +203,7 @@ function loadProfile(profile) {
   });
   state.page = "keymap";
   render();
-  toast("已载入草稿，点击“应用到设备”后才会写入。");
+  toast("Draft loaded. Nothing is written until you click \"Apply to device\".");
 }
 
 function render() {
@@ -211,37 +211,37 @@ function render() {
   const online = device?.online;
   const status = connected()
     ? online === false
-      ? "本体离线"
+      ? "Device offline"
       : online !== true
-        ? "状态待确认"
+        ? "Status pending"
         : device?.demo
-          ? "演示设备"
-          : "设备已连接"
-    : "未连接设备";
+          ? "Demo device"
+          : "Device connected"
+    : "No device connected";
   const pages = {
-    keymap: "键位配置",
-    tester: "按键测试",
-    profiles: "配置文件",
-    device: "设备与连接",
+    keymap: "Key mapping",
+    tester: "Key tester",
+    profiles: "Profiles",
+    device: "Device & connection",
   };
   document.querySelector("#app").innerHTML = `
     <header class="app-bar">
-      <a class="brand" href="#" data-action="home" aria-label="Olanzi 首页">OLANZI</a>
-      <nav class="main-nav" aria-label="主要导航">${[
-        ["keymap", "keys", "键位配置"],
-        ["tester", "test", "按键测试"],
-        ["profiles", "profiles", "配置文件"],
-        ["device", "settings", "设备与连接"],
+      <a class="brand" href="#" data-action="home" aria-label="Molanzi home">MOLANZI</a>
+      <nav class="main-nav" aria-label="Main navigation">${[
+        ["keymap", "keys", "Key mapping"],
+        ["tester", "test", "Key tester"],
+        ["profiles", "profiles", "Profiles"],
+        ["device", "settings", "Device & connection"],
       ]
         .map(
           ([id, i, label]) =>
             `<button class="nav-item ${state.page === id ? "active" : ""}" data-page="${id}" aria-label="${label}" title="${label}"${state.page === id ? ' aria-current="page"' : ""}>${icon(i)}<span class="nav-tooltip">${label}</span></button>`,
         )
         .join("")}</nav>
-      <div class="header-status">${device?.demo ? '<span class="demo-badge">演示模式</span>' : ""}<button class="connection-chip" data-page="device"><span class="status-dot ${connected() && online === true ? "on" : ""}"></span>${status}</button></div>
+      <div class="header-status">${device?.demo ? '<span class="demo-badge">Demo mode</span>' : ""}<button class="connection-chip" data-page="device"><span class="status-dot ${connected() && online === true ? "on" : ""}"></span>${status}</button></div>
     </header>
     <main id="main-content" class="page-${state.page}">
-      ${state.page !== "keymap" ? `<div class="page-heading"><h1>${pages[state.page]}</h1>${connected() ? `<button class="button secondary" data-action="refresh"${disabled(state.busy)}>${icon("refresh")}重新读取</button>` : `<button class="button primary" data-action="connect"${disabled(state.busy)}>${icon("plug")}连接设备</button>`}</div>` : ""}
+      ${state.page !== "keymap" ? `<div class="page-heading"><h1>${pages[state.page]}</h1>${connected() ? `<button class="button secondary" data-action="refresh"${disabled(state.busy)}>${icon("refresh")}Reload</button>` : `<button class="button primary" data-action="connect"${disabled(state.busy)}>${icon("plug")}Connect device</button>`}</div>` : ""}
       ${state.error || device?.error ? `<div class="alert" role="alert">${icon("info")}<span>${escapeHTML(state.error || device.error)}</span></div>` : ""}
       ${state.page === "keymap" ? keymapPage() : state.page === "profiles" ? profilesPage() : state.page === "device" ? devicePage() : testerPage()}
     </main>`;
@@ -253,37 +253,37 @@ function hardwareKey(index, type) {
     yes: '<path d="M5 15a10 10 0 0 1 18-7M23 15a10 10 0 0 1-18 7M4 20l1 4 4-1M24 10l-1-4-4 1M9 15l4 4 7-8"/>',
     no: '<path d="M5 15a10 10 0 0 1 18-7M23 15a10 10 0 0 1-18 7M4 20l1 4 4-1M24 10l-1-4-4 1M10 10l9 10M19 10l-9 10"/>',
   };
-  return `<button class="hardware-key key-${index} ${state.selected === index ? "selected" : ""}" data-control="${index}" aria-label="选择${CONTROLS[index]}" aria-pressed="${state.selected === index}"><span class="key-well"><svg viewBox="0 0 28 32" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${symbols[type]}</svg></span>${state.draft.has(index) ? '<i class="change-dot"></i>' : ""}</button>`;
+  return `<button class="hardware-key key-${index} ${state.selected === index ? "selected" : ""}" data-control="${index}" aria-label="Select ${CONTROLS[index]}" aria-pressed="${state.selected === index}"><span class="key-well"><svg viewBox="0 0 28 32" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${symbols[type]}</svg></span>${state.draft.has(index) ? '<i class="change-dot"></i>' : ""}</button>`;
 }
 function keymapPage() {
   const code = current(state.selected);
   const codeLabel = (i) =>
-    escapeHTML(usable() ? labelFor(current(i)) : "未连接");
-  return `<section class="device-panel" aria-label="设备键位预览">
-    <div class="device-heading"><div><h1>Ulanzi Vibe Key</h1><span>AU05</span></div><div class="device-tools">${connected() ? `<button class="button text-button" data-action="refresh"${disabled(state.busy)} title="重新读取">${icon("refresh")}<span>重新读取</span></button>` : `<button class="button primary" data-action="connect"${disabled(state.busy)}>${icon("plug")}${state.busy ? "连接中…" : "连接 Vibe Key"}</button>`}</div></div>
+    escapeHTML(usable() ? labelFor(current(i)) : "Not connected");
+  return `<section class="device-panel" aria-label="Device key map preview">
+    <div class="device-heading"><div><h1>Ulanzi Vibe Key</h1><span>AU05</span></div><div class="device-tools">${connected() ? `<button class="button text-button" data-action="refresh"${disabled(state.busy)} title="Reload">${icon("refresh")}<span>Reload</span></button>` : `<button class="button primary" data-action="connect"${disabled(state.busy)}>${icon("plug")}${state.busy ? "Connecting…" : "Connect Vibe Key"}</button>`}</div></div>
     <div class="device-stage"><div class="device-canvas">
-      <div class="hardware" aria-label="银色 Vibe Key：顶部格栅、圆形旋钮、三个白色按键">
+      <div class="hardware" aria-label="Silver Vibe Key: top grille, round knob, three white keys">
         <div class="hardware-logo">Ulanzi</div><div class="speaker-grille" aria-hidden="true">${Array.from({ length: 6 }, () => "<i></i>").join("")}</div>
-        <button class="knob ${state.selected === 3 ? "selected" : ""}" data-control="3" aria-label="选择旋钮按下" aria-pressed="${state.selected === 3}"><span class="knob-face"><i></i><i></i><i></i><i></i></span>${state.draft.has(3) ? '<i class="change-dot"></i>' : ""}</button>
+        <button class="knob ${state.selected === 3 ? "selected" : ""}" data-control="3" aria-label="Select knob press" aria-pressed="${state.selected === 3}"><span class="knob-face"><i></i><i></i><i></i><i></i></span>${state.draft.has(3) ? '<i class="change-dot"></i>' : ""}</button>
         <div class="hardware-keys">${hardwareKey(0, "mic")}${hardwareKey(1, "yes")}${hardwareKey(2, "no")}</div>
       </div>
-      <div class="knob-callout ${state.selected === 3 ? "active" : ""}"><small>旋钮按下</small><strong>${codeLabel(3)}</strong><span class="connector"></span></div>
+      <div class="knob-callout ${state.selected === 3 ? "active" : ""}"><small>Knob press</small><strong>${codeLabel(3)}</strong><span class="connector"></span></div>
       <div class="rotation-controls">${[
-        [5, "↶", "左转"],
-        [4, "↷", "右转"],
+        [5, "↶", "Twist left"],
+        [4, "↷", "Twist right"],
       ]
         .map(
           ([i, symbol, label]) =>
-            `<button data-control="${i}" class="rotation-key ${state.selected === i ? "selected" : ""}" aria-label="选择旋钮${label}" aria-pressed="${state.selected === i}"><span class="rotation-symbol">${symbol}</span><span><small>${label}</small><strong>${codeLabel(i)}</strong></span>${state.draft.has(i) ? '<i class="change-dot"></i>' : ""}</button>`,
+            `<button data-control="${i}" class="rotation-key ${state.selected === i ? "selected" : ""}" aria-label="Select knob ${label.toLowerCase()}" aria-pressed="${state.selected === i}"><span class="rotation-symbol">${symbol}</span><span><small>${label}</small><strong>${codeLabel(i)}</strong></span>${state.draft.has(i) ? '<i class="change-dot"></i>' : ""}</button>`,
         )
         .join("")}</div>
-      <div class="key-callouts">${[0, 1, 2].map((i) => `<div class="key-callout ${state.selected === i ? "active" : ""}"><span class="connector"></span><small>按键 ${i + 1}</small><strong>${codeLabel(i)}</strong>${state.draft.has(i) ? '<span class="draft-label">已修改</span>' : ""}</div>`).join("")}</div>
-      <span class="canvas-hint">${usable() ? "点击设备上的按键或旋钮，再选择下方键码" : "连接设备后，读取并配置六个动作"}</span>
+      <div class="key-callouts">${[0, 1, 2].map((i) => `<div class="key-callout ${state.selected === i ? "active" : ""}"><span class="connector"></span><small>Key ${i + 1}</small><strong>${codeLabel(i)}</strong>${state.draft.has(i) ? '<span class="draft-label">Modified</span>' : ""}</div>`).join("")}</div>
+      <span class="canvas-hint">${usable() ? "Click a key or the knob on the device, then pick a key code below" : "Connect the device to read and configure its six actions"}</span>
     </div></div>
-    <div class="selection-bar"><span>当前选择</span><strong>${CONTROLS[state.selected]}</strong><span class="selection-arrow">→</span><div class="mapping-preview"><span>${usable() ? escapeHTML(labelFor(code)) : "—"}</span><small>${usable() ? hex(code) : ""}</small></div>${state.draft.has(state.selected) ? `<div class="previous-mapping">原键位 <span>${escapeHTML(labelFor(state.baseline.find((k) => k.index === state.selected)?.code))}</span> → <span>${escapeHTML(labelFor(code))}</span></div>` : ""}<span class="device-storage-note">${icon("device")}${state.device?.demo ? "模拟配置，不写硬件" : "配置保存在设备中"}</span></div>
+    <div class="selection-bar"><span>Selected</span><strong>${CONTROLS[state.selected]}</strong><span class="selection-arrow">→</span><div class="mapping-preview"><span>${usable() ? escapeHTML(labelFor(code)) : "—"}</span><small>${usable() ? hex(code) : ""}</small></div>${state.draft.has(state.selected) ? `<div class="previous-mapping">Was <span>${escapeHTML(labelFor(state.baseline.find((k) => k.index === state.selected)?.code))}</span> → <span>${escapeHTML(labelFor(code))}</span></div>` : ""}<span class="device-storage-note">${icon("device")}${state.device?.demo ? "Simulated mapping, no hardware writes" : "Mapping is stored on the device"}</span></div>
   </section>
-  <section class="key-library" aria-labelledby="key-library-title"><div class="library-sidebar"><h2 id="key-library-title">键码</h2><div class="library-tabs" role="tablist" aria-label="键码类别" aria-orientation="vertical">${CATEGORIES.map(([id, label]) => `<button role="tab" aria-selected="${id === state.category}" data-category="${id}" class="${id === state.category ? "active" : ""}">${label}</button>`).join("")}</div></div><div class="library-content"><div class="library-header"><span>选择一个按键，分配给 <strong>${CONTROLS[state.selected]}</strong></span><label class="search-box">${icon("search")}<input id="key-search" placeholder="搜索按键 / 键码" aria-label="搜索按键或键码" value="${escapeHTML(state.search)}"><kbd>/</kbd></label></div><div id="key-grid" class="key-grid" role="tabpanel" aria-label="可选键码">${keyGrid()}</div><div class="library-note">${icon("info")}<span>${state.category === "modifier" ? "修饰键作为单个按键发送；组合键尚未验证。" : "支持标准键盘键码。组合键、多媒体与宏将在协议验证后开放。"}</span></div></div></section>
-  ${current(state.selected) === 1 || state.category === "modifier" ? fnPanel(true) : ""}<div class="apply-bar"><div><span class="status-dot ${usable() ? "on" : ""}"></span><span><strong>${state.needsRefresh ? "请重新读取设备状态" : state.draft.size ? `${state.draft.size} 个键位待应用` : usable() ? "所有更改已同步" : "等待设备连接"}</strong><small>${state.needsRefresh ? "写入结果未完整确认，草稿已保留" : state.draft.size ? "应用后写入设备，并读回核验" : ""}</small></span></div><div><button class="button text-button" data-action="discard"${disabled(!state.draft.size || state.busy)}>撤销更改</button><button class="button primary" data-action="apply"${disabled(!state.draft.size || !usable() || state.busy || state.needsRefresh)}>${state.busy ? "正在处理…" : "应用到设备"}${icon("arrow")}</button></div></div>`;
+  <section class="key-library" aria-labelledby="key-library-title"><div class="library-sidebar"><h2 id="key-library-title">Key codes</h2><div class="library-tabs" role="tablist" aria-label="Key code categories" aria-orientation="vertical">${CATEGORIES.map(([id, label]) => `<button role="tab" aria-selected="${id === state.category}" data-category="${id}" class="${id === state.category ? "active" : ""}">${label}</button>`).join("")}</div></div><div class="library-content"><div class="library-header"><span>Pick a key to assign to <strong>${CONTROLS[state.selected]}</strong></span><label class="search-box">${icon("search")}<input id="key-search" placeholder="Search keys / key codes" aria-label="Search keys or key codes" value="${escapeHTML(state.search)}"><kbd>/</kbd></label></div><div id="key-grid" class="key-grid" role="tabpanel" aria-label="Available key codes">${keyGrid()}</div><div class="library-note">${icon("info")}<span>${state.category === "modifier" ? "Modifiers are sent as single keys; key combinations are not verified yet." : "Standard keyboard key codes are supported. Key combinations, media keys and macros will follow once the protocol is verified."}</span></div></div></section>
+  ${current(state.selected) === 1 || state.category === "modifier" ? fnPanel(true) : ""}<div class="apply-bar"><div><span class="status-dot ${usable() ? "on" : ""}"></span><span><strong>${state.needsRefresh ? "Reload the device state" : state.draft.size ? `${state.draft.size} mapping${state.draft.size === 1 ? "" : "s"} pending` : usable() ? "All changes synced" : "Waiting for the device"}</strong><small>${state.needsRefresh ? "The write was not fully confirmed; the draft is kept" : state.draft.size ? "Applying writes to the device and reads back to verify" : ""}</small></span></div><div><button class="button text-button" data-action="discard"${disabled(!state.draft.size || state.busy)}>Discard changes</button><button class="button primary" data-action="apply"${disabled(!state.draft.size || !usable() || state.busy || state.needsRefresh)}>${state.busy ? "Working…" : "Apply to device"}${icon("arrow")}</button></div></div>`;
 }
 function keyGrid() {
   const search = state.search.trim().toLowerCase();
@@ -298,38 +298,38 @@ function keyGrid() {
     ? keys
         .map(
           (k) =>
-            `<button class="keycap ${usable() && current(state.selected) === k.code ? "assigned" : ""}" data-code="${k.code}" title="${escapeHTML(k.label)} · ${hex(k.code)}" aria-label="分配 ${escapeHTML(k.label)}" aria-pressed="${usable() && current(state.selected) === k.code}"${disabled(!usable() || state.busy)}><span>${escapeHTML(k.label)}</span><small>${hex(k.code)}</small></button>`,
+            `<button class="keycap ${usable() && current(state.selected) === k.code ? "assigned" : ""}" data-code="${k.code}" title="${escapeHTML(k.label)} · ${hex(k.code)}" aria-label="Assign ${escapeHTML(k.label)}" aria-pressed="${usable() && current(state.selected) === k.code}"${disabled(!usable() || state.busy)}><span>${escapeHTML(k.label)}</span><small>${hex(k.code)}</small></button>`,
         )
         .join("")
-    : '<div class="empty-search">没有找到匹配的按键。试试 F13、Enter 或 0x68。</div>';
+    : '<div class="empty-search">No matching keys. Try F13, Enter or 0x68.</div>';
 }
 function profilesPage() {
-  return `<section class="surface profile-intro"><div class="profile-art">${icon("profiles")}</div><div><span class="panel-eyebrow">LOCAL PROFILES</span><h2>不同工作流，一键切换。</h2><p>配置文件保存在当前浏览器，也可以导出为 JSON。<br>载入只更新草稿，由你决定何时应用到设备。</p></div></section>
-  <section class="surface"><div class="section-heading"><h2>保存当前配置</h2><span class="subtle-tag">仅本地</span></div><form id="save-profile-form" class="profile-form"><label for="profile-name">配置名称</label><div><input id="profile-name" maxlength="60" placeholder="例如：日常工作、剪辑、演示" required><button class="button primary"${disabled(!usable() || state.busy)}>保存配置</button></div></form><div class="profile-toolbar"><button class="button secondary" data-action="export"${disabled(!usable() || state.busy)}>${icon("download")}导出当前配置</button><button class="button secondary" data-action="import"${disabled(!usable() || state.busy)}>${icon("upload")}导入 JSON</button><button class="button text-button" data-action="defaults"${disabled(!usable() || state.busy)}>载入出厂键位</button></div></section>
-  <section class="surface"><div class="section-heading"><h2>我的配置</h2><span class="muted">${state.profiles.length} 个配置</span></div>${state.profiles.length ? `<div class="profile-list">${state.profiles.map((p, i) => `<article class="profile-card"><div class="profile-card-icon">${icon("keys")}</div><div><h3>${escapeHTML(p.name)}</h3><p>${p.keys.map((k) => escapeHTML(labelFor(k.code))).join(" · ")}</p></div><button class="button secondary" data-load-profile="${i}"${disabled(!usable() || state.busy)}>载入</button><button class="button text-button" data-delete-profile="${i}"${disabled(state.busy)} aria-label="删除 ${escapeHTML(p.name)}">删除</button></article>`).join("")}</div>` : '<div class="empty-state"><span>还没有保存的配置</span><p>连接设备后，为你的第一套键位取个名字。</p></div>'}</section>`;
+  return `<section class="surface profile-intro"><div class="profile-art">${icon("profiles")}</div><div><span class="panel-eyebrow">LOCAL PROFILES</span><h2>Switch workflows in one click.</h2><p>Profiles are stored in this browser and can be exported as JSON.<br>Loading a profile only updates the draft; you decide when to apply it to the device.</p></div></section>
+  <section class="surface"><div class="section-heading"><h2>Save current mapping</h2><span class="subtle-tag">Local only</span></div><form id="save-profile-form" class="profile-form"><label for="profile-name">Profile name</label><div><input id="profile-name" maxlength="60" placeholder="e.g. Daily work, Editing, Presenting" required><button class="button primary"${disabled(!usable() || state.busy)}>Save profile</button></div></form><div class="profile-toolbar"><button class="button secondary" data-action="export"${disabled(!usable() || state.busy)}>${icon("download")}Export current mapping</button><button class="button secondary" data-action="import"${disabled(!usable() || state.busy)}>${icon("upload")}Import JSON</button><button class="button text-button" data-action="defaults"${disabled(!usable() || state.busy)}>Load factory mapping</button></div></section>
+  <section class="surface"><div class="section-heading"><h2>My profiles</h2><span class="muted">${state.profiles.length} profile${state.profiles.length === 1 ? "" : "s"}</span></div>${state.profiles.length ? `<div class="profile-list">${state.profiles.map((p, i) => `<article class="profile-card"><div class="profile-card-icon">${icon("keys")}</div><div><h3>${escapeHTML(p.name)}</h3><p>${p.keys.map((k) => escapeHTML(labelFor(k.code))).join(" · ")}</p></div><button class="button secondary" data-load-profile="${i}"${disabled(!usable() || state.busy)}>Load</button><button class="button text-button" data-delete-profile="${i}"${disabled(state.busy)} aria-label="Delete ${escapeHTML(p.name)}">Delete</button></article>`).join("")}</div>` : '<div class="empty-state"><span>No saved profiles yet</span><p>Connect the device and name your first mapping.</p></div>'}</section>`;
 }
 function fnPanel(compact = false) {
   const fn = state.device?.fnBridge;
-  const permissions = value => state.device?.demo ? "演示不检查" : value === true ? "已授权" : value === false ? "未授权" : "待检查";
-  return `<section class="fn-panel ${compact ? "compact" : "surface"}" aria-label="Mac Fn 转换设置">
-    <div class="fn-heading"><div><h${compact ? "3" : "2"}>Mac Fn 转换</h${compact ? "3" : "2"}><span class="fn-status">${fn?.active ? "正在监听" : fn?.enabled ? state.device?.demo ? "演示开关已开启" : "等待就绪" : "未启用"}</span></div>
-    <button class="button ${fn?.enabled ? "secondary" : "primary"}" role="switch" aria-label="Mac Fn 转换" aria-checked="${!!fn?.enabled}" data-action="toggle-fn"${disabled(state.busy || !state.device)}> ${fn?.enabled ? "关闭转换" : "启用转换"}</button></div>
-    <p>将设备的 <code>0x01</code> 按下、松开转换为 Mac Fn。需要本地服务持续运行；所有使用此键码的控件共享此功能。</p>
-    ${fn?.enabled ? `<div class="fn-permissions"><span>输入监控：${permissions(fn.inputPermission)}</span><span>辅助功能：${permissions(fn.accessibilityPermission)}</span><span>${fn.pressed ? "Fn 按住中" : "Fn 已松开"}</span>${!state.device?.demo && (fn.inputPermission !== true || fn.accessibilityPermission !== true) ? `<button class="button text-button" data-action="fn-permissions"${disabled(state.busy)}>请求系统权限</button>` : ""}</div>` : ""}
+  const permissions = value => state.device?.demo ? "Not checked in demo" : value === true ? "Granted" : value === false ? "Not granted" : "Pending";
+  return `<section class="fn-panel ${compact ? "compact" : "surface"}" aria-label="Mac Fn bridge settings">
+    <div class="fn-heading"><div><h${compact ? "3" : "2"}>Mac Fn bridge</h${compact ? "3" : "2"}><span class="fn-status">${fn?.active ? "Listening" : fn?.enabled ? state.device?.demo ? "Demo switch on" : "Waiting until ready" : "Off"}</span></div>
+    <button class="button ${fn?.enabled ? "secondary" : "primary"}" role="switch" aria-label="Mac Fn bridge" aria-checked="${!!fn?.enabled}" data-action="toggle-fn"${disabled(state.busy || !state.device)}> ${fn?.enabled ? "Turn off bridge" : "Turn on bridge"}</button></div>
+    <p>Turns the device's <code>0x01</code> press and release into Mac Fn. The local service must keep running; every control using this key code shares the bridge.</p>
+    ${fn?.enabled ? `<div class="fn-permissions"><span>Input Monitoring: ${permissions(fn.inputPermission)}</span><span>Accessibility: ${permissions(fn.accessibilityPermission)}</span><span>${fn.pressed ? "Fn held" : "Fn released"}</span>${!state.device?.demo && (fn.inputPermission !== true || fn.accessibilityPermission !== true) ? `<button class="button text-button" data-action="fn-permissions"${disabled(state.busy)}>Request system permissions</button>` : ""}</div>` : ""}
     ${fn?.error || fn?.settingsError ? `<p class="fn-error" role="status">${escapeHTML(fn.error || fn.settingsError)}</p>` : ""}
-    ${!compact ? '<p class="fn-help">先启用转换，再在键位配置的“修饰键”中选择 Mac Fn 并应用。出厂顶部按键已经使用 0x01，开启后无需改键。系统地球键动作由 macOS 设置决定，不能用浏览器按键测试判断是否生效。</p>' : ""}
+    ${!compact ? '<p class="fn-help">Turn on the bridge, then pick Mac Fn under Modifiers in Key mapping and apply. The top key uses 0x01 from the factory, so it needs no remapping once the bridge is on. What the Globe key does is set in macOS settings; the browser key tester cannot show whether it worked.</p>' : ""}
   </section>`;
 }
 function devicePage() {
   const d = state.device;
   const heartbeat = d?.heartbeat;
-  return `<div class="device-info-grid"><section class="surface"><div class="section-heading"><h2>Vibe Key <span class="muted">AU05</span></h2><span class="subtle-tag">${d?.demo ? "模拟设备" : "USB 接收器"}</span></div><div class="device-identity">${icon("device")}<div><h3>你的创作搭档</h3><p>3 个按键 · 1 个旋钮 · 6 个动作</p></div></div><dl class="info-list"><div><dt>接收器连接</dt><dd>${connected() ? "已连接" : "未连接"}</dd></div><div><dt>本体在线状态</dt><dd>${d?.online === true ? "在线" : d?.online === false ? "离线 / 休眠" : "尚未确认"}</dd></div><div><dt>固件版本</dt><dd>${escapeHTML(d?.device?.firmware || "尚未读取")}</dd></div><div><dt>设备电量</dt><dd>${d?.device?.battery == null ? "尚未读取" : `${escapeHTML(d.device.battery)}%`}</dd></div><div><dt>连接方式</dt><dd>${d?.demo ? "本地模拟" : "本地 USB · 厂商通道"}</dd></div></dl><button class="button ${connected() ? "secondary" : "primary"}" data-action="${connected() ? "disconnect" : "connect"}"${disabled(state.busy)}>${icon("plug")}${connected() ? "断开设备" : "连接 Vibe Key"}</button></section>
-  <section class="surface"><div class="section-heading"><h2>后台保活</h2><span class="subtle-tag ${heartbeat?.enabled ? "pink-text" : ""}">${heartbeat?.enabled ? "运行中" : "未运行"}</span></div><div class="heartbeat-visual"><svg viewBox="0 0 300 65" aria-hidden="true"><path d="M0 35H80L98 35 112 10 130 56 148 20 163 35H300"/></svg><span>1<span>秒 / 次</span></span></div><p class="body-copy">连接后每秒发送与 Studio 一致的心跳。只要本地服务仍在运行，关闭浏览器页面也会继续发送。</p><dl class="info-list"><div><dt>最近发送</dt><dd>${timeLabel(heartbeat?.lastSent)}</dd></div><div><dt>本体状态检测</dt><dd>独立查询 · 每 2 秒</dd></div></dl><div class="inline-note">${icon("info")}<p>心跳发送成功不代表本体在线。本体状态由独立查询确认；能否阻止长时间休眠仍需持续实测。</p></div></section></div>
-  ${fnPanel()}<section class="surface"><div class="section-heading"><h2>连接帮助</h2></div><div class="help-steps"><div><span>01</span><h3>插入接收器</h3><p>将 AU05 的 USB 接收器连接到这台 Mac。</p></div><div><span>02</span><h3>开启 Vibe Key</h3><p>如果本体未开机，长按电源键开机，再点“重新读取”。</p></div><div><span>03</span><h3>开始配置</h3><p>选择控件、分配键码，最后将更改应用到设备。</p></div></div><p class="help-footnote">出现“无权限”时，检查 macOS 隐私与安全性中的输入监控；出现“被占用”时，检查其他抓包或设备工具。Olanzi 会显示实际错误。</p></section>
-  <section class="surface roadmap"><span class="panel-eyebrow">BUILT TO GROW</span><h2>不止于改键。</h2><p>Olanzi 是轻量的设备工作台。当前支持键位配置与后台保活；灯效、设备设置和更多工作流会在协议验证后逐步加入。</p></section>`;
+  return `<div class="device-info-grid"><section class="surface"><div class="section-heading"><h2>Vibe Key <span class="muted">AU05</span></h2><span class="subtle-tag">${d?.demo ? "Simulated device" : "USB receiver"}</span></div><div class="device-identity">${icon("device")}<div><h3>Your creative companion</h3><p>3 keys · 1 knob · 6 actions</p></div></div><dl class="info-list"><div><dt>Receiver</dt><dd>${connected() ? "Connected" : "Not connected"}</dd></div><div><dt>Device status</dt><dd>${d?.online === true ? "Online" : d?.online === false ? "Offline / asleep" : "Not confirmed yet"}</dd></div><div><dt>Firmware</dt><dd>${escapeHTML(d?.device?.firmware || "Not read yet")}</dd></div><div><dt>Battery</dt><dd>${d?.device?.battery == null ? "Not read yet" : `${escapeHTML(d.device.battery)}%`}</dd></div><div><dt>Connection</dt><dd>${d?.demo ? "Local simulation" : "Local USB · vendor channel"}</dd></div></dl><button class="button ${connected() ? "secondary" : "primary"}" data-action="${connected() ? "disconnect" : "connect"}"${disabled(state.busy)}>${icon("plug")}${connected() ? "Disconnect device" : "Connect Vibe Key"}</button></section>
+  <section class="surface"><div class="section-heading"><h2>Background keepalive</h2><span class="subtle-tag ${heartbeat?.enabled ? "pink-text" : ""}">${heartbeat?.enabled ? "Running" : "Stopped"}</span></div><div class="heartbeat-visual"><svg viewBox="0 0 300 65" aria-hidden="true"><path d="M0 35H80L98 35 112 10 130 56 148 20 163 35H300"/></svg><span>1<span> per second</span></span></div><p class="body-copy">Once connected, it sends the same heartbeat as Studio every second. It keeps sending after the browser page closes, as long as the local service is running.</p><dl class="info-list"><div><dt>Last sent</dt><dd>${timeLabel(heartbeat?.lastSent)}</dd></div><div><dt>Device status check</dt><dd>Separate query · every 2 seconds</dd></div></dl><div class="inline-note">${icon("info")}<p>A sent heartbeat does not mean the device is online. Device status is confirmed by a separate query; whether this prevents long sleeps still needs extended testing.</p></div></section></div>
+  ${fnPanel()}<section class="surface"><div class="section-heading"><h2>Connection help</h2></div><div class="help-steps"><div><span>01</span><h3>Plug in the receiver</h3><p>Connect the AU05 USB receiver to this Mac.</p></div><div><span>02</span><h3>Turn on the Vibe Key</h3><p>If the device is off, hold the power button to turn it on, then click "Reload".</p></div><div><span>03</span><h3>Start mapping</h3><p>Pick a control, assign a key code, then apply the changes to the device.</p></div></div><p class="help-footnote">If you see "permission denied", check Input Monitoring under macOS Privacy &amp; Security; if you see "device busy", check for other capture or device tools. Molanzi shows the actual error.</p></section>
+  <section class="surface roadmap"><span class="panel-eyebrow">BUILT TO GROW</span><h2>More than remapping.</h2><p>Molanzi is a lightweight device workspace. It currently supports key mapping and background keepalive; lighting, device settings and more workflows will follow as the protocol is verified.</p></section>`;
 }
 function testerPage() {
-  return `<section class="surface tester"><div class="section-heading"><div><span class="panel-eyebrow">KEY TESTER</span><h2>让每一次输入都看得见。</h2></div><span class="subtle-tag">浏览器输入测试</span></div><p class="body-copy">测试当前页面收到的键盘事件，包括 Vibe Key 和其他键盘。无法区分输入来源，部分系统快捷键可能被 macOS 拦截。</p><div class="test-stage ${state.testing ? "listening" : ""}" tabindex="0" id="test-stage" aria-label="按键测试区域"><span class="test-icon">${icon("test")}</span><strong>${state.testing ? "等待按键…" : "准备好试一下了吗？"}</strong><p>${state.testing ? "保持此页面聚焦 · Esc 结束测试" : "开始后，依次按下三个按键，再按下和转动旋钮。"}</p><div id="pressed-keys" aria-live="polite"></div></div><div class="tester-actions"><button class="button primary" data-action="toggle-test">${state.testing ? "结束测试" : "开始测试"}${icon("arrow")}</button><button class="button secondary" data-action="clear-test">清空记录</button><span class="muted">未启用转换时 0x01 会被系统忽略；Mac Fn 通常不会产生网页 keydown 事件。</span></div><div class="test-history"><div class="section-heading"><h3>最近输入</h3><span class="muted">最多保留 20 条，仅当前页面</span></div><div id="test-events">${eventsMarkup()}</div></div></section>`;
+  return `<section class="surface tester"><div class="section-heading"><div><span class="panel-eyebrow">KEY TESTER</span><h2>See every input.</h2></div><span class="subtle-tag">Browser input test</span></div><p class="body-copy">Tests the keyboard events this page receives, from the Vibe Key and any other keyboard. It cannot tell input sources apart, and macOS may intercept some system shortcuts.</p><div class="test-stage ${state.testing ? "listening" : ""}" tabindex="0" id="test-stage" aria-label="Key test area"><span class="test-icon">${icon("test")}</span><strong>${state.testing ? "Waiting for a key…" : "Ready to try it?"}</strong><p>${state.testing ? "Keep this page focused · Esc ends the test" : "Once started, press the three keys in turn, then press and twist the knob."}</p><div id="pressed-keys" aria-live="polite"></div></div><div class="tester-actions"><button class="button primary" data-action="toggle-test">${state.testing ? "End test" : "Start test"}${icon("arrow")}</button><button class="button secondary" data-action="clear-test">Clear history</button><span class="muted">With the bridge off, macOS ignores 0x01; Mac Fn usually produces no keydown event in the page.</span></div><div class="test-history"><div class="section-heading"><h3>Recent input</h3><span class="muted">Up to 20 entries, this page only</span></div><div id="test-events">${eventsMarkup()}</div></div></section>`;
 }
 function eventsMarkup() {
   return state.events.length
@@ -339,7 +339,7 @@ function eventsMarkup() {
             `<div class="event-row"><span class="status-dot on"></span><strong>${escapeHTML(e.label)}</strong><code>${escapeHTML(e.code)}</code><span>${e.time}</span></div>`,
         )
         .join("")
-    : '<p class="muted">还没有收到输入。</p>';
+    : '<p class="muted">No input received yet.</p>';
 }
 function bindEvents() {
   document.querySelectorAll("[data-page]").forEach(
@@ -415,8 +415,8 @@ function bindEvents() {
         if (
           state.draft.size &&
           !(await confirmAction(
-            "替换当前草稿？",
-            "已有未应用的更改，载入配置会替换这些更改。",
+            "Replace the current draft?",
+            "You have unapplied changes; loading the profile replaces them.",
           ))
         )
           return;
@@ -429,8 +429,8 @@ function bindEvents() {
         const i = Number(el.dataset.deleteProfile);
         if (
           !(await confirmAction(
-            "删除这个本地配置？",
-            `“${state.profiles[i].name}”将从当前浏览器移除，不影响设备键位。`,
+            "Delete this local profile?",
+            `"${state.profiles[i].name}" will be removed from this browser. The device mapping is not affected.`,
           ))
         )
           return;
@@ -448,9 +448,9 @@ function bindEvents() {
       if (!name) return;
       try {
         if (state.profiles.length >= 30)
-          throw new Error("最多保存 30 个配置，请先删除不需要的配置。");
+          throw new Error("You can save up to 30 profiles. Delete one you no longer need first.");
         state.profiles.push(profileData(name));
-        if (persistProfiles()) toast("配置已保存到当前浏览器。");
+        if (persistProfiles()) toast("Profile saved to this browser.");
         render();
       } catch (error) {
         toast(error.message, true);
@@ -480,40 +480,40 @@ const actions = {
       acceptDevice(await api("connect", {}), true);
       if (!usable())
         throw new Error(
-          state.device.error || "设备尚未就绪，请查看设备与连接。",
+          state.device.error || "The device is not ready yet; see Device & connection.",
         );
       toast(
         state.device.demo
-          ? "演示设备已连接，不会访问真实硬件。"
-          : "设备已连接，六个控件配置已读取。",
+          ? "Demo device connected; no real hardware is accessed."
+          : "Device connected; all six control mappings read.",
       );
     }, "connection"),
   refresh: async () => {
     if (
       state.draft.size &&
       !(await confirmAction(
-        "重新读取设备？",
-        "这会丢弃未应用的草稿，并读取设备上的实际配置。",
+        "Reload the device?",
+        "This discards the unapplied draft and reads the actual mapping from the device.",
       ))
     )
       return;
     return operate(async () => {
       acceptDevice(await api("refresh", {}));
-      toast("已重新读取设备配置。");
+      toast("Device mapping reloaded.");
     }, "connection");
   },
   disconnect: async () => {
     if (
       state.draft.size &&
       !(await confirmAction(
-        "断开设备？",
-        "未应用的草稿将被丢弃，后台保活也会停止。",
+        "Disconnect the device?",
+        "The unapplied draft will be discarded and background keepalive will stop.",
       ))
     )
       return;
     return operate(async () => {
       acceptDevice(await api("disconnect", {}));
-      toast("已断开设备，后台保活已停止。");
+      toast("Device disconnected; background keepalive stopped.");
     });
   },
   discard: () => {
@@ -534,13 +534,13 @@ const actions = {
         acceptDevice(await api("apply", { changes, expected }));
         toast(
           state.device.demo
-            ? "演示配置已更新。"
-            : "已写入设备，并完成逐项读回校验。",
+            ? "Demo mapping updated."
+            : "Written to the device and verified by reading back each control.",
         );
       } catch (error) {
         if (error.state?.online === true && error.state?.keys?.length === 6) {
           acceptDevice(error.state, true);
-          error.message += ` 已读取实际配置，剩余 ${state.draft.size} 个修改保留在草稿中。`;
+          error.message += ` The actual mapping was read back; ${state.draft.size} remaining change${state.draft.size === 1 ? " is" : "s are"} kept in the draft.`;
         } else state.needsRefresh = true;
         throw error;
       }
@@ -549,8 +549,8 @@ const actions = {
     if (
       state.draft.size &&
       !(await confirmAction(
-        "替换当前草稿？",
-        "当前草稿会被出厂键位替换，暂不写入设备。",
+        "Replace the current draft?",
+        "The current draft will be replaced by the factory mapping. Nothing is written to the device yet.",
       ))
     )
       return;
@@ -568,10 +568,10 @@ const actions = {
       const url = URL.createObjectURL(blob);
       const anchor = document.createElement("a");
       anchor.href = url;
-      anchor.download = "olanzi-au05.json";
+      anchor.download = "molanzi-au05.json";
       anchor.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
-      toast("已导出当前配置（包含未应用的草稿）。");
+      toast("Current mapping exported (including the unapplied draft).");
     } catch (error) {
       toast(error.message, true);
     }
@@ -582,11 +582,11 @@ const actions = {
   "toggle-fn": () => operate(async () => {
     state.device = await api("fn", {enabled: !state.device?.fnBridge?.enabled});
     const fn = state.device.fnBridge;
-    toast(fn.enabled ? fn.active ? "Mac Fn 转换已启用。" : "Fn 开关已保存，请查看设备状态和权限提示。" : "Mac Fn 转换已关闭，设备键位未改变。");
+    toast(fn.enabled ? fn.active ? "Mac Fn bridge on." : "Fn switch saved; check the device status and permission prompts." : "Mac Fn bridge off; the device mapping is unchanged.");
   }),
   "fn-permissions": () => operate(async () => {
     state.device = await api("fn/permissions", {});
-    toast("请在系统设置中授权运行 Olanzi 的终端；必要时重启终端和服务。");
+    toast("In System Settings, grant access to the terminal running Molanzi; restart the terminal and service if needed.");
   }),
   "toggle-test": () => {
     state.testing = !state.testing;
@@ -606,20 +606,20 @@ document.querySelector("#import-file").onchange = async (event) => {
   event.target.value = "";
   if (!file) return;
   try {
-    if (file.size > 32 * 1024) throw new Error("配置文件太大，应小于 32 KB。");
+    if (file.size > 32 * 1024) throw new Error("The profile file is too large; it must be under 32 KB.");
     const profile = JSON.parse(await file.text());
     parseProfile(profile);
     if (
       state.draft.size &&
       !(await confirmAction(
-        "替换当前草稿？",
-        "导入文件会替换尚未应用的更改，暂不写入设备。",
+        "Replace the current draft?",
+        "Importing the file replaces unapplied changes. Nothing is written to the device yet.",
       ))
     )
       return;
     loadProfile(profile);
   } catch (error) {
-    toast(`导入失败：${error.message}`, true);
+    toast(`Import failed: ${error.message}`, true);
   }
 };
 window.addEventListener("beforeunload", (event) => {
@@ -651,7 +651,7 @@ window.addEventListener("keydown", (event) => {
     render();
     return;
   }
-  // 保留 Tab 的键盘导航；其他按键只在测试区域聚焦时截获。
+  // Keep Tab for keyboard navigation; other keys are captured only while the test area has focus.
   if (document.activeElement?.id !== "test-stage" || event.key === "Tab")
     return;
   event.preventDefault();
@@ -693,7 +693,7 @@ try {
   }
 } catch {
   if (!state.busy && state.generation === initialGeneration) {
-    state.error = "无法连接本地服务，请运行 python3 olanzi.py 后重新打开页面。";
+    state.error = "Cannot reach the local service. Run python3 molanzi.py, then reopen this page.";
     state.errorSource = "network";
     render();
   }
@@ -722,7 +722,7 @@ setInterval(async () => {
       device.online === true &&
       JSON.stringify(state.baseline) !== JSON.stringify(device.keys);
     if (keysChanged) state.baseline = structuredClone(device.keys || []);
-    // 配置变化才重绘，恢复搜索焦点与光标，避免后台轮询打断编辑。
+    // Re-render only when the mapping changes, and restore search focus and caret, so background polling never interrupts editing.
     if (
       (state.page === "device" ||
         statusChanged ||
@@ -749,7 +749,7 @@ setInterval(async () => {
     const changed = state.device?.connected || !state.error;
     if (state.device)
       state.device = { ...state.device, connected: false, online: null };
-    state.error = "本地服务连接中断。请检查运行 Olanzi 的终端。";
+    state.error = "Lost connection to the local service. Check the terminal running Molanzi.";
     state.errorSource = "network";
     if (changed && !document.querySelector("dialog[open]")) render();
   }
