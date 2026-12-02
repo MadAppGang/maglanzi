@@ -91,6 +91,18 @@ final class HostActionRunner {
         expectedForeground = nil
     }
 
+    /// Drops the actions of one input source. True when the running one was among them, so its held keys must be released.
+    @discardableResult
+    func cancel(where belongs: (Int) -> Bool) -> Bool {
+        queue.removeAll { belongs($0.index) }
+        guard let current, belongs(current.index) else { return false }
+        if case .application(_, let activation, _) = waiting { activation.cancel() }
+        waiting = nil
+        self.current = nil
+        expectedForeground = nil
+        return true
+    }
+
     func pump(at now: TimeInterval, press: ([KeyEntry]) throws -> Void, release: () throws -> Void) throws {
         do {
             try advance(at: now, press: press, release: release)

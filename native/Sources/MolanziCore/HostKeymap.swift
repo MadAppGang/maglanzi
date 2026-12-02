@@ -13,6 +13,9 @@ public enum HostKeymapError: LocalizedError, Equatable {
     case unsupportedGesture
     case invalidName
     case tooLarge
+    case invalidKeyboardTrigger
+    case duplicateKeyboardTrigger
+    case tooManyKeyboardTriggers
 
     public var errorDescription: String? {
         switch self {
@@ -28,6 +31,10 @@ public enum HostKeymapError: LocalizedError, Equatable {
         case .unsupportedGesture: return "Knob rotation does not support double-press or long-press actions."
         case .invalidName: return "A profile name is required and must not exceed 80 characters."
         case .tooLarge: return "Profile files must not exceed 256 KiB."
+        case .invalidKeyboardTrigger:
+            return "Each keyboard trigger needs a key combination or a modifier on its own (Esc alone is reserved for cancelling dictation), a name of at most 80 characters, and exactly one set of actions; layers can only override existing triggers."
+        case .duplicateKeyboardTrigger: return "Each keyboard trigger must use a different key combination."
+        case .tooManyKeyboardTriggers: return "A profile can have at most 32 keyboard triggers."
         }
     }
 }
@@ -124,10 +131,33 @@ public struct ControlActionMap: Codable, Equatable, Sendable {
 public struct HostLayer: Codable, Equatable, Identifiable, Sendable {
     public var id: Int
     public var controls: [ControlActionMap]
+    /// Overrides for keyboard triggers; written only when present, so layers without them keep their old shape.
+    public var keyboardControls: [ControlActionMap]
 
-    public init(id: Int, controls: [ControlActionMap] = []) {
+    public init(id: Int, controls: [ControlActionMap] = [], keyboardControls: [ControlActionMap] = []) {
         self.id = id
         self.controls = controls
+        self.keyboardControls = keyboardControls
+    }
+
+    /// Every override in this layer, Vibe Key controls first.
+    public var allControls: [ControlActionMap] { controls + keyboardControls }
+    public var isEmpty: Bool { controls.isEmpty && keyboardControls.isEmpty }
+
+    private enum CodingKeys: String, CodingKey { case id, controls, keyboardControls }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decode(Int.self, forKey: .id)
+        controls = try values.decode([ControlActionMap].self, forKey: .controls)
+        keyboardControls = try values.decodeIfPresent([ControlActionMap].self, forKey: .keyboardControls) ?? []
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        try values.encode(id, forKey: .id)
+        try values.encode(controls, forKey: .controls)
+        if !keyboardControls.isEmpty { try values.encode(keyboardControls, forKey: .keyboardControls) }
     }
 }
 
@@ -149,7 +179,15 @@ public struct HostKeymap: Codable, Equatable, Sendable {
     public var layers: [HostLayer] {
         didSet { normalizeVersion() }
     }
-    private var allControls: [ControlActionMap] { controls + layers.flatMap(\.controls) }
+    /// Mac keyboard chords that act as extra controls; each has one entry in `keyboardControls`.
+    public var keyboardTriggers: [KeyboardTrigger]
+    /// The base-layer actions of the keyboard triggers, matched by index.
+    public var keyboardControls: [ControlActionMap] {
+        didSet { normalizeVersion() }
+    }
+    /// Base controls of both input sources.
+    private var baseControls: [ControlActionMap] { controls + keyboardControls }
+    private var allControls: [ControlActionMap] { baseControls + layers.flatMap(\.allControls) }
     private var requiredVersion: Int {
         if allControls.contains(where: { control in
             [control.pressBehavior, control.doublePressBehavior, control.longPressBehavior].contains(.repeatWhileHeld)
@@ -165,7 +203,7 @@ public struct HostKeymap: Codable, Equatable, Sendable {
                 return false
             }
         }) { return 4 }
-        if !actionLibrary.isEmpty || controls.contains(where: { control in
+        if !actionLibrary.isEmpty || baseControls.contains(where: { control in
             [control.pressAction, control.doublePressAction, control.longPressAction].contains { action in
                 if case .library = action { return true }
                 return false
@@ -177,16 +215,19 @@ public struct HostKeymap: Codable, Equatable, Sendable {
         if (1...6).contains(version) { version = requiredVersion }
     }
     private var hasExtendedActions: Bool {
-        controls.contains { $0.pressAction != nil || $0.doublePressAction != nil || $0.longPressAction != nil }
+        baseControls.contains { $0.pressAction != nil || $0.doublePressAction != nil || $0.longPressAction != nil }
     }
     public var doublePressWindow: TimeInterval
     public var longPressThreshold: TimeInterval
 
     public init(controls: [ControlActionMap], doublePressWindow: TimeInterval = 0.25,
-                longPressThreshold: TimeInterval = 0.5, actionLibrary: [NamedHostAction] = [], layers: [HostLayer] = []) {
+                longPressThreshold: TimeInterval = 0.5, actionLibrary: [NamedHostAction] = [], layers: [HostLayer] = [],
+                keyboardTriggers: [KeyboardTrigger] = [], keyboardControls: [ControlActionMap] = []) {
         self.controls = controls
         self.actionLibrary = actionLibrary
         self.layers = layers
+        self.keyboardTriggers = keyboardTriggers
+        self.keyboardControls = keyboardControls
         self.doublePressWindow = doublePressWindow
         self.longPressThreshold = longPressThreshold
         normalizeVersion()
@@ -207,11 +248,15 @@ public struct HostKeymap: Codable, Equatable, Sendable {
         guard controls.count == 6, Set(controls.map(\.index)) == Set(0..<6) else {
             throw HostKeymapError.invalidControls
         }
-        guard controls.allSatisfy({ $0.inheritedGestures.isEmpty }) else { throw HostKeymapError.invalidInheritedGestures }
+        guard baseControls.allSatisfy({ $0.inheritedGestures.isEmpty }) else { throw HostKeymapError.invalidInheritedGestures }
+        try validateKeyboardTriggers()
+        let triggerIndices = Set(keyboardTriggers.map(\.index))
         guard Set(layers.map(\.id)).count == layers.count,
               layers.allSatisfy({ layer in
                   (1...3).contains(layer.id) && Set(layer.controls.map(\.index)).count == layer.controls.count
-                      && layer.controls.allSatisfy { (0..<6).contains($0.index) }
+                      && layer.controls.allSatisfy { ControlSlot.isDevice($0.index) }
+                      && Set(layer.keyboardControls.map(\.index)).count == layer.keyboardControls.count
+                      && layer.keyboardControls.allSatisfy { triggerIndices.contains($0.index) }
               }) else { throw HostKeymapError.invalidLayer }
         guard doublePressWindow.isFinite, longPressThreshold.isFinite,
               (0.15...0.5).contains(doublePressWindow), (0.3...2).contains(longPressThreshold),
@@ -230,15 +275,15 @@ public struct HostKeymap: Codable, Equatable, Sendable {
         for item in actionLibrary where resolve(item.action) == nil { throw HostActionError.missingLibraryAction }
         for control in allControls {
             if case .momentaryLayer(let target) = control.effectivePress {
-                guard control.index < 4, (1...3).contains(target) else {
+                guard ControlSlot.isPressable(control.index), (1...3).contains(target) else {
                     throw HostKeymapError.invalidLayerAction
                 }
             }
             if case .momentaryLayer(let target) = control.effectiveDoublePress {
-                guard control.index < 4, (1...3).contains(target) else { throw HostKeymapError.invalidLayerAction }
+                guard ControlSlot.isPressable(control.index), (1...3).contains(target) else { throw HostKeymapError.invalidLayerAction }
             }
             if case .momentaryLayer(let target) = control.effectiveLongPress {
-                guard control.index < 4, (1...3).contains(target) else {
+                guard ControlSlot.isPressable(control.index), (1...3).contains(target) else {
                     throw HostKeymapError.invalidLayerAction
                 }
             }
@@ -246,9 +291,9 @@ public struct HostKeymap: Codable, Equatable, Sendable {
                 throw HostKeymapError.invalidPressTapCount
             }
             guard control.doublePressBehavior != .hold,
-                  control.index < 4 || control.pressBehavior != .repeatWhileHeld else { throw HostKeymapError.invalidDoublePressBehavior }
+                  ControlSlot.isPressable(control.index) || control.pressBehavior != .repeatWhileHeld else { throw HostKeymapError.invalidDoublePressBehavior }
             guard (2...20).contains(control.longPressTapCount) else { throw HostKeymapError.invalidLongPressTapCount }
-            guard control.index < 4 || (control.effectiveDoublePress == nil && control.effectiveLongPress == nil && control.longPressBehavior == .hold) else {
+            guard ControlSlot.isPressable(control.index) || (control.effectiveDoublePress == nil && control.effectiveLongPress == nil && control.longPressBehavior == .hold) else {
                 throw HostKeymapError.unsupportedGesture
             }
             for action in [control.effectivePress, control.effectiveDoublePress, control.effectiveLongPress].compactMap({ $0 }) {
@@ -275,6 +320,23 @@ public struct HostKeymap: Codable, Equatable, Sendable {
             try MacKeyEmitter.validate(entries: control.press)
             if let action = control.doublePress { try MacKeyEmitter.validate(entries: action) }
             if let action = control.longPress { try MacKeyEmitter.validate(entries: action) }
+        }
+    }
+
+    private func validateKeyboardTriggers() throws {
+        guard keyboardTriggers.count <= KeyboardTrigger.maximumCount else { throw HostKeymapError.tooManyKeyboardTriggers }
+        let indices = keyboardTriggers.map(\.index)
+        guard Set(indices).count == indices.count,
+              keyboardTriggers.allSatisfy({ trigger in
+                  ControlSlot.isKeyboardTrigger(trigger.index) && trigger.chord.isValid
+                      && (trigger.name?.count ?? 0) <= KeyboardTrigger.maximumNameLength
+              }),
+              keyboardControls.count == keyboardTriggers.count,
+              Set(keyboardControls.map(\.index)) == Set(indices) else { throw HostKeymapError.invalidKeyboardTrigger }
+        for (offset, trigger) in keyboardTriggers.enumerated() {
+            guard !keyboardTriggers[(offset + 1)...].contains(where: { $0.chord.collides(with: trigger.chord) }) else {
+                throw HostKeymapError.duplicateKeyboardTrigger
+            }
         }
     }
 
@@ -343,7 +405,10 @@ public struct HostKeymap: Codable, Equatable, Sendable {
         }
         var map = self
         map.controls = controls.map(control)
-        map.layers = layers.map { HostLayer(id: $0.id, controls: $0.controls.map(control)) }
+        map.keyboardControls = keyboardControls.map(control)
+        map.layers = layers.map {
+            HostLayer(id: $0.id, controls: $0.controls.map(control), keyboardControls: $0.keyboardControls.map(control))
+        }
         map.actionLibrary = actionLibrary.map { item in
             var copy = item
             copy.action = item.action.settingApproval(approved)
@@ -354,8 +419,75 @@ public struct HostKeymap: Codable, Equatable, Sendable {
 
     /// Looks up exactly this layer for editing; returns nil when missing so an inherited action is not written as an override.
     public func control(index: Int, layer: Int) -> ControlActionMap? {
-        if layer == 0 { return controls.first { $0.index == index } }
-        return layers.first { $0.id == layer }?.controls.first { $0.index == index }
+        if layer == 0 { return baseControls.first { $0.index == index } }
+        return layers.first { $0.id == layer }?.allControls.first { $0.index == index }
+    }
+
+    /// Writes one control into exactly this layer, adding the layer or the entry when missing.
+    /// Vibe Key and keyboard controls go to their own lists; the base layer always keeps its six Vibe Key controls.
+    public mutating func setControl(_ control: ControlActionMap, layer: Int) {
+        let keyboard = ControlSlot.isKeyboardTrigger(control.index)
+        func put(_ list: inout [ControlActionMap]) {
+            if let position = list.firstIndex(where: { $0.index == control.index }) { list[position] = control }
+            else { list.append(control) }
+        }
+        if layer == 0 {
+            if keyboard { put(&keyboardControls) } else { put(&controls) }
+            return
+        }
+        if let position = layers.firstIndex(where: { $0.id == layer }) {
+            if keyboard { put(&layers[position].keyboardControls) } else { put(&layers[position].controls) }
+        } else {
+            layers.append(keyboard ? HostLayer(id: layer, keyboardControls: [control]) : HostLayer(id: layer, controls: [control]))
+        }
+    }
+
+    /// Removes a layer override and drops the layer once it is empty.
+    /// On the base layer only keyboard controls can be removed; the Vibe Key controls always stay.
+    public mutating func removeControl(index: Int, layer: Int) {
+        if layer == 0 {
+            if ControlSlot.isKeyboardTrigger(index) { keyboardControls.removeAll { $0.index == index } }
+            return
+        }
+        guard let position = layers.firstIndex(where: { $0.id == layer }) else { return }
+        layers[position].controls.removeAll { $0.index == index }
+        layers[position].keyboardControls.removeAll { $0.index == index }
+        if layers[position].isEmpty { layers.remove(at: position) }
+    }
+
+    /// The first free keyboard trigger index, or nil when all are taken.
+    public var nextKeyboardTriggerIndex: Int? {
+        let used = Set(keyboardTriggers.map(\.index))
+        return ControlSlot.keyboardTriggers.first { !used.contains($0) }
+    }
+
+    /// Adds a trigger with its base actions.
+    public mutating func addKeyboardTrigger(_ trigger: KeyboardTrigger, control: ControlActionMap? = nil) {
+        keyboardTriggers.removeAll { $0.index == trigger.index }
+        keyboardTriggers.append(trigger)
+        var base = control ?? ControlActionMap(index: trigger.index, press: [])
+        base.index = trigger.index
+        setControl(base, layer: 0)
+    }
+
+    /// Removes a trigger together with its actions on every layer.
+    public mutating func removeKeyboardTrigger(index: Int) {
+        keyboardTriggers.removeAll { $0.index == index }
+        for layer in [0] + layers.map(\.id) { removeControl(index: index, layer: layer) }
+    }
+
+    /// The trigger that owns this control index.
+    public func keyboardTrigger(index: Int) -> KeyboardTrigger? { keyboardTriggers.first { $0.index == index } }
+
+    /// A lone-modifier trigger: its press is only decided once it turns out no other key joined it.
+    public func isLoneModifierTrigger(_ index: Int) -> Bool {
+        keyboardTrigger(index: index)?.chord.isModifierOnly == true
+    }
+
+    /// Triggers with an action on any layer; the keyboard tap consumes their chords on every layer.
+    public var assignedKeyboardTriggers: [KeyboardTrigger] {
+        let assigned = Set(allControls.filter { ControlSlot.isKeyboardTrigger($0.index) && $0.isAssigned }.map(\.index))
+        return keyboardTriggers.filter { assigned.contains($0.index) }
     }
 
     /// Stacks layers from the base upward; an action is inherited together with that gesture's repeat setting.
@@ -397,6 +529,7 @@ public struct HostKeymap: Codable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case version, controls, doublePressWindow, longPressThreshold, actionLibrary, layers
+        case keyboardTriggers, keyboardControls
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -406,6 +539,9 @@ public struct HostKeymap: Codable, Equatable, Sendable {
         try values.encode(controls, forKey: .controls)
         if !layers.isEmpty { try values.encode(layers, forKey: .layers) }
         if !actionLibrary.isEmpty { try values.encode(actionLibrary, forKey: .actionLibrary) }
+        // Written only when present: files without triggers stay byte-identical, and older versions ignore these keys.
+        if !keyboardTriggers.isEmpty { try values.encode(keyboardTriggers, forKey: .keyboardTriggers) }
+        if !keyboardControls.isEmpty { try values.encode(keyboardControls, forKey: .keyboardControls) }
         try values.encode(doublePressWindow, forKey: .doublePressWindow)
         try values.encode(longPressThreshold, forKey: .longPressThreshold)
     }
@@ -418,10 +554,24 @@ public struct HostKeymap: Codable, Equatable, Sendable {
         controls = try values.decode([ControlActionMap].self, forKey: .controls)
         actionLibrary = try values.decodeIfPresent([NamedHostAction].self, forKey: .actionLibrary) ?? []
         layers = try values.decodeIfPresent([HostLayer].self, forKey: .layers) ?? []
+        keyboardTriggers = try values.decodeIfPresent([KeyboardTrigger].self, forKey: .keyboardTriggers) ?? []
+        keyboardControls = try values.decodeIfPresent([ControlActionMap].self, forKey: .keyboardControls) ?? []
         doublePressWindow = try values.decode(TimeInterval.self, forKey: .doublePressWindow)
         longPressThreshold = try values.decode(TimeInterval.self, forKey: .longPressThreshold)
         try validate()
         normalizeVersion()
+    }
+}
+
+extension ControlActionMap {
+    /// Some gesture does something: a key that is not empty, or any other action.
+    public var isAssigned: Bool {
+        func assigned(_ action: HostAction?) -> Bool {
+            guard let action else { return false }
+            if case .keyboard(let entries) = action { return entries.contains { $0.code != 0 } }
+            return true
+        }
+        return assigned(effectivePress) || assigned(effectiveDoublePress) || assigned(effectiveLongPress)
     }
 }
 

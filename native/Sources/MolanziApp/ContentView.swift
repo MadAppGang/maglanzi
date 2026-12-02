@@ -206,6 +206,12 @@ struct ContentView: View {
                 HStack(spacing: 7) {
                     Circle().fill(model.device.paused || model.device.heartbeatPausedForInactivity ? Color.orange : model.online ? Color.green.opacity(0.8) : Color.gray).frame(width: 6, height: 6)
                     Text(model.device.paused ? "Paused" : model.device.heartbeatPausedForInactivity ? model.l("Keepalive paused") : model.online ? model.l("Connected") : model.status).font(.system(size: 13)).help(model.status)
+                    if model.keyboardTriggersActive {
+                        Label(model.l("Keyboard on"), systemImage: "keyboard").font(.system(size: 13))
+                            .foregroundStyle(.secondary)
+                            .help(model.l("Keyboard triggers are active."))
+                            .accessibilityLabel(model.l("Keyboard triggers are active."))
+                    }
                 }
                 Label(model.batteryText, systemImage: model.batterySymbol)
                     .font(.system(size: 14, weight: .medium).monospacedDigit())
@@ -222,11 +228,26 @@ struct ContentView: View {
         return VStack(alignment: .leading, spacing: 10) {
             ProfileBar(model: model)
             layerEditor
-            hardware.scaleEffect(scale).frame(height: hardwareHeight)
+            deviceSwitcher
+            switch model.inputDevice {
+            case .vibeKey: hardware.scaleEffect(scale).frame(height: hardwareHeight)
+            case .keyboard: KeyboardDevicePanel(model: model)
+            }
             Divider()
-            gestureEditor
-            stageSelector
-            ActionPalette(model: model, minimumHeight: max(280, availableHeight - hardwareHeight - 167))
+            if model.hasSelectedControl {
+                gestureEditor
+                stageSelector
+                ActionPalette(model: model, minimumHeight: max(280, availableHeight - hardwareHeight - 167))
+            }
+        }
+    }
+    private var deviceSwitcher: some View {
+        HStack {
+            MolanziSegmentedControl(options: [(InputDevice.vibeKey, model.l("Vibe Key"), "dial.medium"),
+                                              (InputDevice.keyboard, model.l("Keyboard"), "keyboard")],
+                                    selection: $model.inputDevice)
+                .accessibilityLabel(model.l("Input device"))
+            Spacer()
         }
     }
     private var layerEditor: some View {
@@ -267,7 +288,7 @@ struct ContentView: View {
                     Label(model.l("Knob Press"), systemImage: "hand.tap")
                         .font(.system(size: 14, weight: .medium))
                         .foregroundStyle(model.selected == 3 ? Palette.accent : Palette.text)
-                    gestureAssignment(3)
+                    GestureAssignmentStrip(model: model, index: 3)
                         .anchorPreference(key: KnobAnchorKey.self, value: .bounds) { [13: $0] }
                 }
                 .frame(width: 272)
@@ -282,7 +303,7 @@ struct ContentView: View {
                     ForEach(0..<3) { index in
                         HStack(spacing: 0) {
                             Color.clear.frame(width: 28)
-                            gestureAssignment(index)
+                            GestureAssignmentStrip(model: model, index: index)
                                 .anchorPreference(key: KnobAnchorKey.self, value: .bounds) { [20 + index: $0] }
                         }.frame(height: 56)
                     }
@@ -318,74 +339,6 @@ struct ContentView: View {
             }.allowsHitTesting(false).accessibilityHidden(true)
         }
     }
-    private func gestureAssignment(_ index: Int) -> some View {
-        HStack(spacing: 4) {
-            ForEach(AssignmentGesture.allCases) { gesture in
-                let selected = model.selected == index && model.gesture == gesture
-                let unset = model.action(index, gesture: gesture) == nil
-                let title = unset ? model.l("Not set") : assignmentTitle(index, gesture: gesture)
-                Button {
-                    model.selected = index
-                    model.gesture = gesture
-                } label: {
-                    VStack(spacing: 2) {
-                        HStack(spacing: 4) {
-                            Text(model.gestureTitle(gesture)).font(.system(size: 12, weight: .medium))
-                            if model.hooks(index: index, gesture: gesture) != nil {
-                                Image(systemName: "arrow.left.and.right").font(.system(size: 9, weight: .semibold))
-                                    .accessibilityLabel(model.l("Has before or after actions"))
-                            }
-                        }.foregroundStyle(selected ? Palette.accent : Color.secondary)
-                        Group {
-                            if model.isInherited(index, gesture: gesture) {
-                                Image(systemName: "arrowtriangle.down")
-                                    .font(.system(size: 12, weight: .medium))
-                            } else if model.isEmptyAction(index, gesture: gesture) {
-                                Image(systemName: "xmark.square").font(.system(size: 14, weight: .medium))
-                            } else { Text(title) }
-                        }
-                            .font(.system(size: 13, weight: selected ? .semibold : .regular))
-                            .foregroundStyle(selected ? Palette.accent : unset ? Color.secondary : Palette.text)
-                            .lineLimit(2)
-                            .multilineTextAlignment(.center)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                    .padding(.top, 4).padding(.horizontal, 3)
-                    .background(selected ? Palette.raised : .clear, in: RoundedRectangle(cornerRadius: 6))
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain).disabled(!model.canEdit || (gesture == .doublePress && model.isLayerSwitch(index)))
-                .help(gestureAssignmentHelp(index, gesture: gesture, title: model.label(index, gesture: gesture)))
-                .accessibilityLabel(model.controlName(index) + " · " + model.gestureTitle(gesture))
-                .accessibilityValue((model.isInherited(index, gesture: gesture) ? model.l("Inherited") : model.label(index, gesture: gesture)) + (selected ? model.l(", selected") : ""))
-            }
-        }
-        .padding(4).frame(height: 54)
-        .background(Palette.surface.opacity(0.65), in: RoundedRectangle(cornerRadius: 9))
-        .overlay(RoundedRectangle(cornerRadius: 9)
-            .stroke(model.selected == index ? Palette.accent.opacity(0.5) : .clear, lineWidth: 1))
-        .overlay(alignment: .topTrailing) {
-            if model.isDirty(index) {
-                Circle().fill(Palette.accent).frame(width: 5, height: 5).padding(4)
-            }
-        }
-    }
-    private func assignmentTitle(_ index: Int, gesture: AssignmentGesture = .press) -> String {
-        if case .library(let id) = model.assignedAction(index, gesture: gesture),
-           let item = model.libraryItems.first(where: { $0.id == id }), item.kind != "application" {
-            return LibraryActionKind.prefix(for: item) + "\(item.slot)"
-        }
-        return model.label(index, gesture: gesture)
-    }
-    private func gestureAssignmentHelp(_ index: Int, gesture: AssignmentGesture, title: String) -> String {
-        if model.isInherited(index, gesture: gesture) { return model.l("Inherit the action from lower active layers.") }
-        var help = model.lf("%@ · %@: %@", model.controlName(index), model.gestureTitle(gesture), title)
-        if model.entries(index, gesture: gesture) != nil {
-            help += " · " + model.actionBehaviorLabel(index: index, gesture: gesture)
-        }
-        return help
-    }
     private func rotationControl(_ index: Int, title: String, symbol: String) -> some View {
         Button { model.selected = index } label: {
             HStack(spacing: 8) {
@@ -396,7 +349,7 @@ struct ContentView: View {
                         Image(systemName: "arrowtriangle.down").font(.system(size: 11, weight: .medium))
                     } else if model.isEmptyAction(index) {
                         Image(systemName: "xmark.square").font(.system(size: 14, weight: .medium))
-                    } else { Text(assignmentTitle(index)).font(.system(size: 12)).lineLimit(1) }
+                    } else { Text(model.assignmentTitle(index)).font(.system(size: 12)).lineLimit(1) }
                 }
                 if index == 5 { rotationIcon(symbol, selected: model.selected == index) }
             }
@@ -417,7 +370,7 @@ struct ContentView: View {
         HStack(spacing: 12) {
             Text(model.controlName(model.selected)).font(.system(size: 16, weight: .semibold))
             Image(systemName: "chevron.right").font(.system(size: 12)).foregroundStyle(.secondary)
-            Text(model.selected < 4 ? model.gestureTitle(model.gesture) : model.l("Rotation"))
+            Text(ControlSlot.isKnobTurn(model.selected) ? model.l("Rotation") : model.gestureTitle(model.gesture))
                 .font(.system(size: 16)).foregroundStyle(Palette.accent)
             Spacer()
             if !model.stageBehaviors.isEmpty { actionOptions }
@@ -437,6 +390,10 @@ struct ContentView: View {
             .popover(isPresented: $showsGestureHelp, arrowEdge: .top) {
                 VStack(alignment: .leading, spacing: 16) {
                     Text(model.l("How keys respond")).font(.headline)
+                    if model.isLoneModifierSelected {
+                        Text(model.l("Fires on release. Holding it alone past the long-press threshold starts the hold or long-press action."))
+                            .foregroundStyle(Palette.accent)
+                    }
                     if model.isLayerSwitch(model.selected) {
                         Text("A click switches the layer for the next action, then returns. A second click takes it back. Holding the key keeps the layer until release.")
                     } else {
@@ -561,7 +518,7 @@ struct ContentView: View {
         .help(model.stageHelp)
     }
     private func assignmentAccessibility(_ index: Int) -> String {
-        if index >= 4 { return model.isInherited(index) ? model.l("Inherited") : model.label(index) }
+        if ControlSlot.isKnobTurn(index) { return model.isInherited(index) ? model.l("Inherited") : model.label(index) }
         return AssignmentGesture.allCases.map { gesture in
             model.lf("%@: %@", model.gestureTitle(gesture), model.isInherited(index, gesture: gesture) ? model.l("Inherited") : model.isEmptyAction(index, gesture: gesture) ? model.l("No action") : model.label(index, gesture: gesture))
         }.joined(separator: model.l(", "))

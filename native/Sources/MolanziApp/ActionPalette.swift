@@ -70,11 +70,17 @@ enum LibraryActionKind {
 }
 
 /// Categories, keycaps and the editor live in the lower half. Creating an action and assigning it are separate steps.
+/// Every key section sits in one scroll area, so modifiers toggled in one section combine with a key from another.
 struct ActionPalette: View {
     @ObservedObject var model: AppModel
     var minimumHeight: CGFloat = 280
-    @State private var category = "Common"
+    @State private var mode: Mode = .keys
+    /// The key section at the top of the scroll area; setting it scrolls there.
+    @State private var visibleSection: String?
     @State private var search = ""
+    @State private var combination = KeyCombination()
+    @State private var sidebarHeight: CGFloat = 0
+    @State private var gridWidth: CGFloat = 0
     @State private var editor: EditTarget?
     private struct EditTarget: Identifiable {
         let id = UUID()
@@ -82,65 +88,75 @@ struct ActionPalette: View {
         var kind: LibraryActionKind
         var initialAction: HostAction?
     }
-    private var libraryKind: LibraryActionKind? {
-        LibraryActionKind.all.first { $0.title == category }
+    /// Key sections share one scrolling view; the other entries each switch to a view of their own.
+    private enum Mode: Equatable {
+        case keys, shortcut, layer, library(LibraryActionKind)
     }
-    private var categories: [String] { ["Common", "Characters", "Function Keys", "Keypad", "Shortcut", "Layer"] + LibraryActionKind.all.map(\.title) }
-    private var keyGroups: [String] {
-        switch category {
-        case "Common": return ["Common", "Navigation", "Modifiers"]
-        case "Characters": return ["Letters", "Numbers", "Symbols"]
-        default: return [category]
-        }
+    private struct SidebarEntry: Identifiable {
+        let title: String
+        let symbol: String
+        let mode: Mode
+        var id: String { title }
     }
-    private var visibleKeys: [KeyOption] {
+    private struct KeySection: Identifiable {
+        let name: String
+        let keys: [KeyOption]
+        var id: String { name }
+    }
+    private static let keySpacing: CGFloat = 6
+    private static let keyMinWidth: CGFloat = 70
+    private static let keyMaxWidth: CGFloat = 100
+
+    private var otherEntries: [SidebarEntry] {
+        [SidebarEntry(title: "Shortcut", symbol: "command", mode: .shortcut),
+         SidebarEntry(title: "Layer", symbol: "square.stack", mode: .layer)]
+            + LibraryActionKind.all.map { SidebarEntry(title: $0.title, symbol: $0.symbol, mode: .library($0)) }
+    }
+    private var rowHeight: CGFloat {
+        let count = KeyCatalog.pickerSections.count + otherEntries.count
+        return min(28, max(22, (minimumHeight - 58) / CGFloat(count)))
+    }
+    /// The key area scrolls inside a fixed height: the palette's minimum, or the sidebar's height when that is taller.
+    private var paneHeight: CGFloat { max(minimumHeight, sidebarHeight) }
+    private var keySections: [KeySection] {
         // The protocol catalog keeps key names from old configs; the picker only shows keys the current driver can send.
-        let supported = KeyCatalog.options.filter { $0.code != 0 && model.isSupported($0.code) }
-        if search.isEmpty {
-            return keyGroups.flatMap { group in supported.filter { $0.category == group } }
-        }
-        return supported.filter {
-            model.l($0.label).localizedCaseInsensitiveContains(search)
-                || $0.label.localizedCaseInsensitiveContains(search)
-                || String(format: "0x%02X", $0.code).localizedCaseInsensitiveContains(search)
-        }
+        let supported = KeyCatalog.options.filter { $0.code != 0 && model.isSupported($0.code) && matchesSearch($0) }
+        return KeyCatalog.pickerSections
+            .map { name in KeySection(name: name, keys: supported.filter { $0.category == name }) }
+            .filter { !$0.keys.isEmpty }
+    }
+    private func matchesSearch(_ key: KeyOption) -> Bool {
+        search.isEmpty
+            || model.l(key.label).localizedCaseInsensitiveContains(search)
+            || key.label.localizedCaseInsensitiveContains(search)
+            || String(format: "0x%02X", key.code).localizedCaseInsensitiveContains(search)
+    }
+    /// The section shown highlighted in the sidebar: the one in view, or the first one before any scrolling.
+    private var highlightedSection: String? {
+        guard mode == .keys, editor == nil else { return nil }
+        let names = keySections.map(\.name)
+        if let visibleSection, names.contains(visibleSection) { return visibleSection }
+        return names.first
     }
 
-    private func categorySymbol(_ name: String) -> String {
+    private func sectionSymbol(_ name: String) -> String {
         switch name {
         case "Common": return "star"
-        case "Shortcut": return "command"
-        case "Layer": return "square.stack"
-        case "Characters": return "a.square"
+        case "Navigation": return "arrow.up.and.down.and.arrow.left.and.right"
+        case "Modifiers": return "shift"
+        case "Letters": return "a.square"
+        case "Numbers": return "number.square"
+        case "Symbols": return "chevron.left.forwardslash.chevron.right"
         case "Function Keys": return "f.square"
         case "Keypad": return "square.grid.3x3"
-        default: return LibraryActionKind.all.first { $0.title == name }?.symbol ?? "keyboard"
+        default: return "keyboard"
         }
     }
 
     var body: some View {
+        let keysShown = editor == nil && mode == .keys
         HStack(alignment: .top, spacing: 0) {
-            VStack(alignment: .leading, spacing: 1) {
-                ForEach(categories, id: \.self) { name in
-                    if name == "Shortcut" { Divider().padding(.vertical, 4) }
-                    Button { category = name; search = "" } label: {
-                        HStack(spacing: 8) {
-                            Image(systemName: categorySymbol(name))
-                                .frame(width: 16, height: 16)
-                                .accessibilityHidden(true)
-                            Text(model.l(name))
-                            Spacer(minLength: 0)
-                        }
-                        .font(.system(size: 13, weight: category == name ? .semibold : .regular))
-                        .padding(.horizontal, 10).frame(height: min(28, max(22, (minimumHeight - 58) / CGFloat(categories.count))))
-                        .foregroundStyle(category == name ? Palette.accent : Palette.text)
-                        .background(category == name ? Palette.raised : .clear, in: RoundedRectangle(cornerRadius: 5))
-                        .contentShape(Rectangle())
-                    }.buttonStyle(.plain).disabled(editor != nil)
-                        .accessibilityLabel(model.lf("Key Category: %@", model.l(name)))
-                        .accessibilityAddTraits(category == name ? .isSelected : [])
-                }
-            }.frame(width: 148).padding(10)
+            sidebar
             Rectangle().fill(.white.opacity(0.07)).frame(width: 1)
             VStack(alignment: .leading, spacing: 12) {
                 if let editor, editor.kind != .application, editor.kind != .macro {
@@ -151,21 +167,180 @@ struct ActionPalette: View {
                     ActionEditor(model: model, item: editor.item, kind: editor.kind,
                                  initialAction: editor.initialAction, onClose: { self.editor = nil })
                         .id(editor.id)
-                } else if let kind = libraryKind {
-                    library(kind)
-                } else if category == "Layer" {
-                    layers
-                } else if category == "Shortcut" {
-                    ShortcutAssignmentEditor(model: model)
                 } else {
-                    keyboard
+                    switch mode {
+                    case .keys: keyboard
+                    case .shortcut: ShortcutAssignmentEditor(model: model)
+                    case .layer: layers
+                    case .library(let kind): library(kind)
+                    }
                 }
             }
-            .padding(14).frame(maxWidth: .infinity, minHeight: minimumHeight, alignment: .topLeading)
+            .padding(14)
+            .frame(height: keysShown ? paneHeight : nil)
+            .frame(maxWidth: .infinity, minHeight: minimumHeight, alignment: .topLeading)
         }
         .background(Palette.surface.opacity(0.23), in: RoundedRectangle(cornerRadius: 10))
         .overlay(RoundedRectangle(cornerRadius: 10).stroke(.white.opacity(0.07), lineWidth: 1))
         .buttonStyle(MolanziButtonStyle())
+        .onChange(of: model.selected) { seedCombination() }
+        .onChange(of: model.gesture) { seedCombination() }
+        .onChange(of: model.activeStage) { seedCombination() }
+        .onChange(of: model.selectedLayer) { seedCombination() }
+    }
+
+    private var sidebar: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            ForEach(KeyCatalog.pickerSections, id: \.self) { name in
+                sidebarButton(name, symbol: sectionSymbol(name), selected: highlightedSection == name) { showSection(name) }
+            }
+            Divider().padding(.vertical, 4)
+            ForEach(otherEntries) { entry in
+                sidebarButton(entry.title, symbol: entry.symbol, selected: editor == nil && mode == entry.mode) {
+                    mode = entry.mode
+                    search = ""
+                }
+            }
+        }
+        .frame(width: 148).padding(10)
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { sidebarHeight = $0 }
+    }
+
+    private func sidebarButton(_ name: String, symbol: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Image(systemName: symbol)
+                    .frame(width: 16, height: 16)
+                    .accessibilityHidden(true)
+                Text(model.l(name))
+                Spacer(minLength: 0)
+            }
+            .font(.system(size: 13, weight: selected ? .semibold : .regular))
+            .padding(.horizontal, 10).frame(height: rowHeight)
+            .foregroundStyle(selected ? Palette.accent : Palette.text)
+            .background(selected ? Palette.raised : .clear, in: RoundedRectangle(cornerRadius: 5))
+            .contentShape(Rectangle())
+        }.buttonStyle(.plain).disabled(editor != nil)
+            .accessibilityLabel(model.lf("Key Category: %@", model.l(name)))
+            .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    /// Opens the key list if another view is showing, then scrolls the section's heading to the top.
+    private func showSection(_ name: String) {
+        search = ""
+        guard mode == .keys else {
+            visibleSection = name
+            mode = .keys
+            return
+        }
+        guard visibleSection != name else {
+            // The binding only scrolls on a change, so a section already at the top scrolls back to its heading in two steps.
+            visibleSection = nil
+            DispatchQueue.main.async { withAnimation(.easeInOut(duration: 0.25)) { visibleSection = name } }
+            return
+        }
+        withAnimation(.easeInOut(duration: 0.25)) { visibleSection = name }
+    }
+
+    /// Starts from the modifiers of the current shortcut, so its key shows as selected and a new key keeps them.
+    private func seedCombination() {
+        combination = KeyCombination(seeding: model.selectedStageAction)
+    }
+
+    private var keyboard: some View {
+        let sections = keySections
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: Self.keySpacing) {
+                HStack(spacing: Self.keySpacing) { specialKeys }
+                    .frame(width: Self.keyMinWidth * 2 + Self.keySpacing)
+                Spacer(minLength: 8)
+                TextField(model.l("Search keys"), text: $search)
+                    .textFieldStyle(MolanziTextFieldStyle()).frame(width: 180)
+            }
+            combinationBar
+            if sections.isEmpty {
+                Text(model.l("No keys match the search.")).font(.callout).foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 18) {
+                        ForEach(sections) { section in
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text(model.l(section.name)).font(.headline)
+                                keyGrid(section.keys)
+                            }
+                            .id(section.name)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { gridWidth = $0 }
+                    .scrollTargetLayout()
+                }
+                .scrollPosition(id: $visibleSection, anchor: .top)
+            }
+        }
+        .onAppear(perform: seedCombination)
+    }
+
+    /// The modifiers waiting for a key, plus assigning them alone or clearing them.
+    private var combinationBar: some View {
+        HStack(spacing: 8) {
+            Text(combinationText)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(combination.isEmpty ? Color.secondary : Palette.accent)
+                .padding(.horizontal, 10).frame(minHeight: 28)
+                .background(Palette.background, in: RoundedRectangle(cornerRadius: 6))
+                .help(model.l("Click modifier keys to turn them on, then click any other key to assign the combination."))
+                .accessibilityLabel(model.lf("Modifiers: %@", combinationText))
+            Spacer(minLength: 8)
+            Button(model.l("Assign modifiers only")) { model.assignToStage(.keyboard(combination.modifierEntries)) }
+                .disabled(combination.isEmpty || !model.canEdit)
+            Button(model.l("Clear")) { combination.clear() }
+                .buttonStyle(MolanziButtonStyle(.subtle))
+                .disabled(combination.isEmpty)
+        }
+    }
+
+    private var combinationText: String {
+        guard !combination.isEmpty else { return model.l("No modifiers") }
+        let symbols: [UInt8: String] = [
+            0xE0: "⌃", 0xE1: "⇧", 0xE2: "⌥", 0xE3: "⌘",
+            0xE4: "Right ⌃", 0xE5: "Right ⇧", 0xE6: "Right ⌥", 0xE7: "Right ⌘", 1: "Fn"
+        ]
+        return combination.modifierEntries.compactMap { symbols[$0.code] }.joined(separator: " ") + " + …"
+    }
+
+    /// An eager grid sized like an adaptive one, so every section has its final height and jumps land exactly.
+    private func keyGrid(_ keys: [KeyOption]) -> some View {
+        let spacing = Self.keySpacing
+        let columns = max(1, Int((gridWidth + spacing) / (Self.keyMinWidth + spacing)))
+        let width = max(1, min(Self.keyMaxWidth, (gridWidth - spacing * CGFloat(columns - 1)) / CGFloat(columns)))
+        let rows = stride(from: 0, to: keys.count, by: columns).map { Array(keys[$0..<min($0 + columns, keys.count)]) }
+        return VStack(alignment: .leading, spacing: spacing) {
+            ForEach(rows.indices, id: \.self) { row in
+                HStack(spacing: spacing) {
+                    ForEach(rows[row]) { key in keycap(key).frame(width: width) }
+                }
+            }
+        }
+    }
+
+    /// A modifier toggles in the combination; any other key completes the combination and assigns it.
+    private func keycap(_ key: KeyOption) -> some View {
+        let isModifier = KeyCombination.isModifier(key.code)
+        let entries = combination.entries(completing: key.code)
+        let selected = isModifier ? combination.contains(key.code) : model.selectedStageAction == .keyboard(entries)
+        return Button {
+            if isModifier { combination.toggle(key.code) } else { model.assignToStage(.keyboard(entries)) }
+        } label: {
+            Text(model.keyLabel(key.code)).lineLimit(2).multilineTextAlignment(.center)
+        }
+        .buttonStyle(KeycapButtonStyle(selected: selected))
+        .disabled(!model.canEdit)
+        .help(isModifier ? model.l("Turn this modifier on or off for the next key") : model.l("Assign to selected action"))
+        .accessibilityLabel(isModifier ? model.lf("Modifier %@", model.keyLabel(key.code))
+                                       : model.lf("Assign %@", model.actionLabel(entries: entries)))
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     @ViewBuilder
@@ -200,29 +375,6 @@ struct ActionPalette: View {
                     .disabled(!model.stageAccepts(.momentaryLayer(id)))
                     .accessibilityLabel(model.lf("Hold to Activate Layer %d", id))
                     .help("Single, double, and long press can each switch to their own layer.")
-                }
-            }
-        }
-    }
-
-    private var keyboard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text(model.l(category)).font(.headline)
-                Spacer()
-                TextField(model.l("Search keys"), text: $search)
-                    .textFieldStyle(MolanziTextFieldStyle()).frame(width: 180)
-            }
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 70, maximum: 100), spacing: 6)], spacing: 6) {
-                specialKeys
-                ForEach(visibleKeys) { key in
-                    Button { model.assignToStage(.keyboard([KeyEntry(code: key.code)])) } label: {
-                        Text(model.keyLabel(key.code)).lineLimit(2).multilineTextAlignment(.center)
-                    }
-                    .buttonStyle(KeycapButtonStyle(selected: model.selectedStageAction == .keyboard([KeyEntry(code: key.code)])))
-                    .disabled(!model.canEdit)
-                    .help(model.l("Assign to selected action"))
-                    .accessibilityLabel(model.lf("Assign %@", model.keyLabel(key.code)))
                 }
             }
         }

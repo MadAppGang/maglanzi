@@ -18,15 +18,41 @@ enum ActionStage: String, CaseIterable, Identifiable {
     var id: Self { self }
 }
 
+/// The input source shown in the keys editor.
+enum InputDevice: String, CaseIterable, Identifiable {
+    case vibeKey = "Vibe Key"
+    case keyboard = "Keyboard"
+    var id: Self { self }
+
+    static func owning(_ index: Int) -> InputDevice { ControlSlot.isKeyboardTrigger(index) ? .keyboard : .vibeKey }
+}
+
 @MainActor
 final class AppModel: ObservableObject {
     @Published var device = DeviceSnapshot()
     @Published var selected = 0 {
         didSet {
-            if selected >= 4 { gesture = .press }
+            if ControlSlot.isKnobTurn(selected) { gesture = .press }
             stage = .main
+            let owner = InputDevice.owning(selected)
+            lastSelection[owner] = selected
+            if inputDevice != owner { inputDevice = owner }
         }
     }
+    /// Switching device brings back the control last selected on it.
+    @Published var inputDevice = InputDevice.vibeKey {
+        didSet {
+            guard inputDevice != oldValue, InputDevice.owning(selected) != inputDevice else { return }
+            switch inputDevice {
+            case .vibeKey: selected = lastSelection[.vibeKey] ?? 0
+            case .keyboard:
+                let triggers = keymap?.keyboardTriggers.map(\.index) ?? []
+                if let remembered = lastSelection[.keyboard], triggers.contains(remembered) { selected = remembered }
+                else if let first = triggers.min() { selected = first }
+            }
+        }
+    }
+    private var lastSelection: [InputDevice: Int] = [:]
     @Published var gesture: AssignmentGesture = .press {
         didSet { stage = .main }
     }
@@ -232,7 +258,10 @@ final class AppModel: ObservableObject {
     func displayError(_ raw: String) -> String { localizer.diagnostic(raw) }
     func gestureTitle(_ gesture: AssignmentGesture) -> String { l(gesture.rawValue) }
     func controlName(_ index: Int) -> String {
-        l(KeyCatalog.controlNames.indices.contains(index) ? KeyCatalog.controlNames[index] : "Unknown Control")
+        if ControlSlot.isKeyboardTrigger(index) {
+            return keymap?.keyboardTrigger(index: index)?.title ?? l("Unknown Control")
+        }
+        return l(KeyCatalog.controlNames.indices.contains(index) ? KeyCatalog.controlNames[index] : "Unknown Control")
     }
     func categoryTitle(_ category: String) -> String { l(category) }
     func keyLabel(_ code: UInt8?) -> String { l(KeyCatalog.label(code)) }
@@ -255,7 +284,14 @@ final class AppModel: ObservableObject {
     var canEdit: Bool { keymap != nil }
     var hasDraft: Bool { draft != nil || (editingDefault && device.hostConfigurationMissing) }
     var applying: Bool { submitted != nil }
-    var dirtyCount: Int { (0..<6).filter { isDirty($0) }.count }
+    /// Changed controls of both devices; an added, removed, renamed or re-recorded trigger counts once.
+    var dirtyCount: Int {
+        let triggers = Set((draft?.keyboardTriggers ?? []).map(\.index) + (savedKeymap?.keyboardTriggers ?? []).map(\.index))
+        let changed = triggers.filter { index in
+            isDirty(index) || draft.map { $0.keyboardTrigger(index: index) != savedKeymap?.keyboardTrigger(index: index) } == true
+        }
+        return ControlSlot.device.filter { isDirty($0) }.count + changed.count
+    }
     var timingsChanged: Bool {
         guard let draft, let saved = savedKeymap else { return false }
         return draft.doublePressWindow != saved.doublePressWindow || draft.longPressThreshold != saved.longPressThreshold
@@ -355,7 +391,11 @@ final class AppModel: ObservableObject {
         }
     }
     var layerIDs: [Int] { [0, 1, 2, 3] }
-    var allControls: [ControlActionMap] { (keymap?.controls ?? []) + (keymap?.layers.flatMap(\.controls) ?? []) }
+    /// Every stored control of both devices, base layer first.
+    var allControls: [ControlActionMap] {
+        guard let keymap else { return [] }
+        return keymap.controls + keymap.keyboardControls + keymap.layers.flatMap(\.allControls)
+    }
     func control(_ index: Int) -> ControlActionMap? {
         keymap?.resolvedControl(index: index, activeLayers: selectedLayer == 0 ? [] : [selectedLayer])
     }
@@ -369,7 +409,7 @@ final class AppModel: ObservableObject {
     func isInherited(_ index: Int, gesture: AssignmentGesture = .press) -> Bool {
         guard selectedLayer != 0 else { return false }
         guard let stored = keymap?.control(index: index, layer: selectedLayer) else { return true }
-        return stored.inheritedGestures.contains(controlGesture(index >= 4 ? .press : gesture))
+        return stored.inheritedGestures.contains(controlGesture(ControlSlot.isKnobTurn(index) ? .press : gesture))
     }
     func isEmptyAction(_ index: Int, gesture: AssignmentGesture = .press) -> Bool {
         guard let action = action(index, gesture: gesture) else { return true }
@@ -378,10 +418,8 @@ final class AppModel: ObservableObject {
     }
     func inheritAction() {
         guard selectedLayer != 0, var map = keymap,
-              let layer = map.layers.firstIndex(where: { $0.id == selectedLayer }),
-              let position = map.layers[layer].controls.firstIndex(where: { $0.index == selected }) else { return }
-        let target = controlGesture(selected >= 4 ? .press : gesture)
-        var value = map.layers[layer].controls[position]
+              var value = map.control(index: selected, layer: selectedLayer) else { return }
+        let target = controlGesture(ControlSlot.isKnobTurn(selected) ? .press : gesture)
         value.inheritedGestures.insert(target)
         switch target {
         case .press:
@@ -394,24 +432,23 @@ final class AppModel: ObservableObject {
             value.longPress = nil; value.longPressAction = nil; value.longPressHooks = nil
             value.longPressBehavior = .hold; value.longPressTapCount = 2
         }
-        if selected >= 4 || value.inheritedGestures == Set(ControlGesture.allCases) {
-            map.layers[layer].controls.remove(at: position)
-        } else { map.layers[layer].controls[position] = value }
-        if map.layers[layer].controls.isEmpty { map.layers.remove(at: layer) }
+        if ControlSlot.isKnobTurn(selected) || value.inheritedGestures == Set(ControlGesture.allCases) {
+            map.removeControl(index: selected, layer: selectedLayer)
+        } else { map.setControl(value, layer: selectedLayer) }
         do { try map.validate() }
         catch { notice = error.localizedDescription; return }
         updateDraft(map)
     }
     func clearAction() {
         // Without a main action, before and after actions can't remain on their own.
-        if hooks() != nil { editControl(selected) { Self.setHooks(nil, gesture: selected >= 4 ? .press : gesture, control: &$0) } }
-        if selected >= 4 || gesture == .press { assign([KeyEntry(code: 0)]) }
+        if hooks() != nil { editControl(selected) { Self.setHooks(nil, gesture: ControlSlot.isKnobTurn(selected) ? .press : gesture, control: &$0) } }
+        if ControlSlot.isKnobTurn(selected) || gesture == .press { assign([KeyEntry(code: 0)]) }
         else { disableGesture() }
     }
     /// Clears the current gesture's action and its before and after actions in one step.
     func clearActionAndHooks() {
         guard canEdit else { return }
-        let target = selected >= 4 ? AssignmentGesture.press : gesture
+        let target = ControlSlot.isKnobTurn(selected) ? AssignmentGesture.press : gesture
         editControl(selected, gesture: target) { control in
             Self.setHooks(nil, gesture: target, control: &control)
             switch target {
@@ -442,14 +479,14 @@ final class AppModel: ObservableObject {
     func hooks(index: Int? = nil, gesture: AssignmentGesture? = nil) -> GestureHooks? {
         let index = index ?? selected
         guard let control = control(index) else { return nil }
-        switch index >= 4 ? AssignmentGesture.press : (gesture ?? self.gesture) {
+        switch ControlSlot.isKnobTurn(index) ? AssignmentGesture.press : (gesture ?? self.gesture) {
         case .press: return control.pressHooks
         case .doublePress: return control.doublePressHooks
         case .longPress: return control.longPressHooks
         }
     }
     var canUseHooks: Bool {
-        let target = selected >= 4 ? AssignmentGesture.press : gesture
+        let target = ControlSlot.isKnobTurn(selected) ? AssignmentGesture.press : gesture
         guard canEdit, !isEmptyAction(selected, gesture: target), let action = action(selected, gesture: target) else { return false }
         if case .momentaryLayer = action { return false }
         return true
@@ -457,7 +494,7 @@ final class AppModel: ObservableObject {
     @discardableResult
     func setHook(_ action: HostAction?, post: Bool) -> Bool {
         guard canUseHooks else { return false }
-        let target = selected >= 4 ? AssignmentGesture.press : gesture
+        let target = ControlSlot.isKnobTurn(selected) ? AssignmentGesture.press : gesture
         var value = hooks() ?? GestureHooks()
         if post { value.post = action; value.postTapCount = nil } else { value.pre = action; value.preTapCount = nil }
         return editControl(selected, gesture: target) { Self.setHooks(value, gesture: target, control: &$0) }
@@ -467,12 +504,12 @@ final class AppModel: ObservableObject {
     func stageAction(_ stage: ActionStage) -> HostAction? {
         switch stage {
         case .before: return hooks()?.pre
-        case .main: return assignedAction(selected, gesture: selected >= 4 ? .press : gesture)
+        case .main: return assignedAction(selected, gesture: ControlSlot.isKnobTurn(selected) ? .press : gesture)
         case .after: return hooks()?.post
         }
     }
     func stageIsEmpty(_ stage: ActionStage) -> Bool {
-        stage == .main ? isEmptyAction(selected, gesture: selected >= 4 ? .press : gesture) : stageAction(stage) == nil
+        stage == .main ? isEmptyAction(selected, gesture: ControlSlot.isKnobTurn(selected) ? .press : gesture) : stageAction(stage) == nil
     }
     /// The selected palette item. An inherited main action isn't shown as selected.
     var selectedStageAction: HostAction? {
@@ -486,7 +523,7 @@ final class AppModel: ObservableObject {
     func stageAccepts(_ action: HostAction) -> Bool {
         guard canEdit else { return false }
         switch keymap?.resolve(action) ?? action {
-        case .momentaryLayer: return activeStage == .main && selected < 4
+        case .momentaryLayer: return activeStage == .main && ControlSlot.isPressable(selected)
         case .dictation: return activeStage == .main
         default: return true
         }
@@ -531,7 +568,7 @@ final class AppModel: ObservableObject {
     }
     private func setHookTapCount(_ count: Int?) -> Bool {
         guard stageEntries != nil, var value = hooks() else { return false }
-        let target = selected >= 4 ? AssignmentGesture.press : gesture
+        let target = ControlSlot.isKnobTurn(selected) ? AssignmentGesture.press : gesture
         if activeStage == .before { value.preTapCount = count } else { value.postTapCount = count }
         return editControl(selected, gesture: target) { Self.setHooks(value, gesture: target, control: &$0) }
     }
@@ -549,10 +586,8 @@ final class AppModel: ObservableObject {
         return false
     }
     func inheritControl() {
-        guard selectedLayer != 0, var map = keymap,
-              let position = map.layers.firstIndex(where: { $0.id == selectedLayer }) else { return }
-        map.layers[position].controls.removeAll { $0.index == selected }
-        if map.layers[position].controls.isEmpty { map.layers.remove(at: position) }
+        guard selectedLayer != 0, var map = keymap, map.layers.contains(where: { $0.id == selectedLayer }) else { return }
+        map.removeControl(index: selected, layer: selectedLayer)
         updateDraft(map)
     }
     /// When editing a non-base layer, only the current gesture's inherited value is materialized; other gestures keep inheriting.
@@ -564,7 +599,7 @@ final class AppModel: ObservableObject {
         if selectedLayer != 0 && stored == nil {
             control = ControlActionMap(index: index, press: [], inheritedGestures: Set(ControlGesture.allCases))
         }
-        let target = index >= 4 ? AssignmentGesture.press : (gesture ?? self.gesture)
+        let target = ControlSlot.isKnobTurn(index) ? AssignmentGesture.press : (gesture ?? self.gesture)
         // When editing the output mode of an inherited action, copy only the current gesture so other inherited entries don't get stale library references saved as overrides.
         if control.inheritedGestures.remove(controlGesture(target)) != nil {
             switch target {
@@ -580,19 +615,9 @@ final class AppModel: ObservableObject {
             }
         }
         edit(&control)
-        if selectedLayer == 0 {
-            guard let position = map.controls.firstIndex(where: { $0.index == index }) else { return false }
-            map.controls[position] = control
-        } else {
-            // All four layers are always available; a layer's overrides are saved only once it is actually edited.
-            if !map.layers.contains(where: { $0.id == selectedLayer }) {
-                map.layers.append(HostLayer(id: selectedLayer))
-            }
-            guard let layer = map.layers.firstIndex(where: { $0.id == selectedLayer }) else { return false }
-            if let position = map.layers[layer].controls.firstIndex(where: { $0.index == index }) {
-                map.layers[layer].controls[position] = control
-            } else { map.layers[layer].controls.append(control) }
-        }
+        // All four layers are always available; a layer's overrides are saved only once it is actually edited.
+        guard selectedLayer != 0 || stored != nil else { return false }
+        map.setControl(control, layer: selectedLayer)
         do { try map.validate() }
         catch { notice = error.localizedDescription; return false }
         updateDraft(map)
@@ -669,14 +694,14 @@ final class AppModel: ObservableObject {
         return [symbols, remaining].filter { !$0.isEmpty }.joined(separator: " ")
     }
     func extendedLabel(_ index: Int) -> String? {
-        guard index < 4, let control = control(index) else { return nil }
+        guard ControlSlot.isPressable(index), let control = control(index) else { return nil }
         var labels: [String] = []
         if let action = control.effectiveDoublePress { labels.append(lf("Double: %@", actionLabel(action))) }
         if let action = control.effectiveLongPress { labels.append(lf("Long press: %@", actionLabel(action))) }
         return labels.isEmpty ? nil : labels.joined(separator: " · ")
     }
     var fnBehaviorHint: String? {
-        guard selected < 4,
+        guard ControlSlot.isPressable(selected),
               entries(selected, gesture: gesture)?.contains(where: { $0.type == 2 && $0.code == 1 }) == true else { return nil }
         switch actionBehavior() {
         case .tap: return l("Tap Fn once after recognizing the gesture. Continuing to hold does not retrigger it.")
@@ -720,8 +745,8 @@ final class AppModel: ObservableObject {
         guard canEdit else { return false }
         do { try action.validate() }
         catch { notice = error.localizedDescription; return false }
-        let targetGesture = index >= 4 ? AssignmentGesture.press : (gesture ?? self.gesture)
-        if case .momentaryLayer = action, index >= 4 {
+        let targetGesture = ControlSlot.isKnobTurn(index) ? AssignmentGesture.press : (gesture ?? self.gesture)
+        if case .momentaryLayer = action, ControlSlot.isKnobTurn(index) {
             notice = "Layer switches can be assigned to keys and the knob press, not to knob turns."
             return false
         }
@@ -833,9 +858,9 @@ final class AppModel: ObservableObject {
     func actionBehavior(index: Int? = nil, gesture: AssignmentGesture? = nil) -> LongPressBehavior {
         let index = index ?? selected
         guard let control = control(index) else { return .tap }
-        let gesture = index >= 4 ? AssignmentGesture.press : (gesture ?? self.gesture)
+        let gesture = ControlSlot.isKnobTurn(index) ? AssignmentGesture.press : (gesture ?? self.gesture)
         switch gesture {
-        case .press: return index >= 4 && control.pressBehavior == .hold ? .tap : control.pressBehavior
+        case .press: return ControlSlot.isKnobTurn(index) && control.pressBehavior == .hold ? .tap : control.pressBehavior
         case .doublePress: return control.doublePressBehavior
         case .longPress: return control.longPressBehavior
         }
@@ -843,23 +868,23 @@ final class AppModel: ObservableObject {
     func actionTapCount(index: Int? = nil, gesture: AssignmentGesture? = nil) -> Int {
         let index = index ?? selected
         guard let control = control(index) else { return 2 }
-        switch index >= 4 ? AssignmentGesture.press : (gesture ?? self.gesture) {
+        switch ControlSlot.isKnobTurn(index) ? AssignmentGesture.press : (gesture ?? self.gesture) {
         case .press: return control.pressTapCount
         case .doublePress: return control.doublePressTapCount
         case .longPress: return control.longPressTapCount
         }
     }
     var availableActionBehaviors: [LongPressBehavior] {
-        let follows = selected < 4 && gesture != .doublePress
-        if entries(selected, gesture: selected >= 4 ? .press : gesture) != nil {
-            return follows ? [.hold, .tap, .burst, .repeatWhileHeld] : selected < 4 ? [.tap, .burst, .repeatWhileHeld] : [.tap, .burst]
+        let follows = ControlSlot.isPressable(selected) && gesture != .doublePress
+        if entries(selected, gesture: ControlSlot.isKnobTurn(selected) ? .press : gesture) != nil {
+            return follows ? [.hold, .tap, .burst, .repeatWhileHeld] : ControlSlot.isPressable(selected) ? [.tap, .burst, .repeatWhileHeld] : [.tap, .burst]
         }
         return canRepeatAction(selected, gesture: gesture) ? [.tap, .repeatWhileHeld] : []
     }
     /// Non-key actions only offer "run once" and "repeat while held"; dictation and layer switching have built-in hold behavior.
     func canRepeatAction(_ index: Int, gesture: AssignmentGesture) -> Bool {
         switch action(index, gesture: gesture) {
-        case .application, .macro, .script, .shortcut, .combo: return index < 4
+        case .application, .macro, .script, .shortcut, .combo: return ControlSlot.isPressable(index)
         case .keyboard, .library, .momentaryLayer, .dictation, nil: return false
         }
     }
@@ -967,7 +992,7 @@ final class AppModel: ObservableObject {
         }
     }
     var toggleHint: String? {
-        let current = keymap?.resolve(action(selected, gesture: selected >= 4 ? .press : gesture))
+        let current = keymap?.resolve(action(selected, gesture: ControlSlot.isKnobTurn(selected) ? .press : gesture))
         if activeStage == .main, case .momentaryLayer? = current {
             switch gesture {
             case .press: return "Click: the next action uses this layer. Hold: while held"
@@ -976,7 +1001,7 @@ final class AppModel: ObservableObject {
             }
         }
         guard activeStage == .main, case .dictation? = current else { return nil }
-        if selected >= 4 { return "Turn to start, turn again to stop" }
+        if ControlSlot.isKnobTurn(selected) { return "Turn to start, turn again to stop" }
         switch gesture {
         case .press: return "Click to start, click again to stop"
         case .doublePress: return "Double-click to start, double-click again to stop"
@@ -986,7 +1011,7 @@ final class AppModel: ObservableObject {
     var actionBehaviorHelp: String {
         switch actionBehavior() {
         case .hold:
-            if gesture == .longPress && selected < 4 { return l("Hold the action after the long-press threshold, then release it when the control is released.") }
+            if gesture == .longPress && ControlSlot.isPressable(selected) { return l("Hold the action after the long-press threshold, then release it when the control is released.") }
             return l("With only a primary action, hold until physical release. With double or long press configured, tap once after recognizing a single press.")
         case .tap: return l("Tap once after recognizing the gesture. Output count is independent of single, double, or long press.")
         case .burst: return lf("Tap %d times after recognizing the gesture. The group finishes after release; the count applies only to this action.", actionTapCount())
@@ -996,10 +1021,10 @@ final class AppModel: ObservableObject {
     @discardableResult
     func setActionBehavior(_ behavior: LongPressBehavior, index: Int? = nil, gesture: AssignmentGesture? = nil) -> Bool {
         let index = index ?? selected
-        let gesture = index >= 4 ? AssignmentGesture.press : (gesture ?? self.gesture)
-        let follows = index < 4 && gesture != .doublePress
+        let gesture = ControlSlot.isKnobTurn(index) ? AssignmentGesture.press : (gesture ?? self.gesture)
+        let follows = ControlSlot.isPressable(index) && gesture != .doublePress
         if entries(index, gesture: gesture) != nil {
-            guard follows || (behavior != .hold && (behavior != .repeatWhileHeld || index < 4)) else { return false }
+            guard follows || (behavior != .hold && (behavior != .repeatWhileHeld || ControlSlot.isPressable(index))) else { return false }
         } else {
             guard canRepeatAction(index, gesture: gesture), behavior == .tap || behavior == .repeatWhileHeld else { return false }
         }
@@ -1014,7 +1039,7 @@ final class AppModel: ObservableObject {
     @discardableResult
     func setActionTapCount(_ count: Int, index: Int? = nil, gesture: AssignmentGesture? = nil) -> Bool {
         let index = index ?? selected
-        let gesture = index >= 4 ? AssignmentGesture.press : (gesture ?? self.gesture)
+        let gesture = ControlSlot.isKnobTurn(index) ? AssignmentGesture.press : (gesture ?? self.gesture)
         guard entries(index, gesture: gesture) != nil else { return false }
         return editControl(index, gesture: gesture) { control in
             switch gesture {
@@ -1049,17 +1074,17 @@ final class AppModel: ObservableObject {
     @discardableResult
     func setLongPressTapCount(_ count: Int, index: Int? = nil) -> Bool {
         let index = index ?? selected
-        guard (0..<4).contains(index) else { return false }
+        guard ControlSlot.isPressable(index) else { return false }
         return editControl(index, gesture: .longPress) { $0.longPressTapCount = count }
     }
     @discardableResult
     func setLongPressBehavior(_ behavior: LongPressBehavior, index: Int? = nil) -> Bool {
         let index = index ?? selected
-        guard (0..<4).contains(index) else { return false }
+        guard ControlSlot.isPressable(index) else { return false }
         return editControl(index, gesture: .longPress) { $0.longPressBehavior = behavior }
     }
     func disableGesture() {
-        guard selected < 4, gesture != .press else { return }
+        guard ControlSlot.isPressable(selected), gesture != .press else { return }
         editControl(selected) { control in
             if gesture == .doublePress {
                 control.doublePress = nil; control.doublePressAction = nil
@@ -1068,6 +1093,82 @@ final class AppModel: ObservableObject {
             }
         }
     }
+    // MARK: Keyboard triggers
+
+    var keyboardTriggers: [KeyboardTrigger] { (keymap?.keyboardTriggers ?? []).sorted { $0.index < $1.index } }
+    /// The gesture editor and palette have a control to edit: always on the Vibe Key, only a selected trigger on the keyboard.
+    var hasSelectedControl: Bool {
+        inputDevice == .vibeKey || (ControlSlot.isKeyboardTrigger(selected) && keymap?.keyboardTrigger(index: selected) != nil)
+    }
+    var isLoneModifierSelected: Bool { keymap?.isLoneModifierTrigger(selected) == true }
+    var keyboardTriggersActive: Bool { device.fn.keyboardActive }
+
+    /// Adds a trigger with no actions yet at the lowest free index and selects it.
+    @discardableResult
+    func addKeyboardTrigger(_ chord: KeyChord) -> Bool {
+        guard canEdit, var map = keymap else { return false }
+        guard chord.isValid else { notice = TriggerRecordingError.notAllowed.localizedDescription; return false }
+        if let existing = map.keyboardTriggers.first(where: { $0.chord.collides(with: chord) }) {
+            setNotice("%@ already uses this key combination.", existing.title)
+            return false
+        }
+        guard let index = map.nextKeyboardTriggerIndex else {
+            notice = HostKeymapError.tooManyKeyboardTriggers.localizedDescription; return false
+        }
+        map.addKeyboardTrigger(KeyboardTrigger(index: index, chord: chord))
+        guard commitTriggerEdit(map) else { return false }
+        selected = index
+        return true
+    }
+
+    /// An empty name falls back to the chord label.
+    @discardableResult
+    func renameKeyboardTrigger(_ index: Int, to name: String) -> Bool {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return editKeyboardTrigger(index) { $0.name = name.isEmpty ? nil : name }
+    }
+
+    /// Gives a trigger a new key combination and keeps its actions.
+    @discardableResult
+    func rerecordKeyboardTrigger(_ index: Int, chord: KeyChord) -> Bool {
+        guard chord.isValid else { notice = TriggerRecordingError.notAllowed.localizedDescription; return false }
+        if let existing = keymap?.keyboardTriggers.first(where: { $0.index != index && $0.chord.collides(with: chord) }) {
+            setNotice("%@ already uses this key combination.", existing.title)
+            return false
+        }
+        return editKeyboardTrigger(index) { $0.chord = chord }
+    }
+
+    /// Removes a trigger with its actions on every layer, then selects a neighbouring trigger.
+    @discardableResult
+    func removeKeyboardTrigger(_ index: Int) -> Bool {
+        guard canEdit, var map = keymap, map.keyboardTrigger(index: index) != nil else { return false }
+        map.removeKeyboardTrigger(index: index)
+        guard commitTriggerEdit(map) else { return false }
+        if selected == index {
+            let remaining = keyboardTriggers.map(\.index)
+            if let next = remaining.first(where: { $0 > index }) ?? remaining.last { selected = next }
+        }
+        return true
+    }
+
+    /// Recording turns the keyboard tap off, so the chord being recorded reaches this window instead of a trigger.
+    func setKeyboardRecording(_ recording: Bool) { service.setKeyboardRecording(recording) }
+
+    private func editKeyboardTrigger(_ index: Int, _ edit: (inout KeyboardTrigger) -> Void) -> Bool {
+        guard canEdit, var map = keymap,
+              let position = map.keyboardTriggers.firstIndex(where: { $0.index == index }) else { return false }
+        edit(&map.keyboardTriggers[position])
+        return commitTriggerEdit(map)
+    }
+
+    private func commitTriggerEdit(_ map: HostKeymap) -> Bool {
+        do { try map.validate() }
+        catch { notice = error.localizedDescription; return false }
+        updateDraft(map)
+        return true
+    }
+
     // MARK: App profiles
 
     /// Profiles change only without unsaved edits, so an edit never moves to another profile.

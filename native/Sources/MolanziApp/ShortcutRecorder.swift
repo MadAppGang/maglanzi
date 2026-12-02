@@ -161,9 +161,17 @@ final class ShortcutRecorder: ObservableObject {
     }
 }
 
+/// A recorder that takes keyboard focus through an invisible view in its window.
+@MainActor
+protocol RecordingCaptureHost: AnyObject {
+    var captureView: NSView? { get set }
+}
+
+extension ShortcutRecorder: RecordingCaptureHost {}
+
 /// Binds recording focus to the control's window, since NSApp.keyWindow may point to another window or be nil.
 struct ShortcutRecordingFocus: NSViewRepresentable {
-    let recorder: ShortcutRecorder
+    let recorder: any RecordingCaptureHost
     final class FocusView: NSView {
         override var acceptsFirstResponder: Bool { true }
         override func keyDown(with event: NSEvent) {}

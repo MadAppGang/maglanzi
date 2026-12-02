@@ -1,6 +1,7 @@
 import Foundation
 
 /// The window only submits tasks; the device and Fn bridge always run on a separate thread and its CFRunLoop.
+/// Keyboard triggers arrive from their own tap thread through an inbox and run on the same worker.
 public final class NativeDeviceService: @unchecked Sendable {
     private enum Job {
         case connect, disconnect, refresh, apply([KeyChange], [KeyBinding])
@@ -10,6 +11,7 @@ public final class NativeDeviceService: @unchecked Sendable {
         case applyHostKeymap(HostKeymap, UUID)
         case applyAppProfiles([AppProfile], UUID), frontmost(String?), pause(Bool)
         case suspendForSleep(Date), resumeAfterWake(UInt64)
+        case keyboardRecording(Bool)
         case stop(Date, @Sendable () -> Void)
     }
     private let condition = NSCondition()
@@ -25,6 +27,11 @@ public final class NativeDeviceService: @unchecked Sendable {
     private let onChange: @Sendable (DeviceSnapshot) -> Void
     private let transportFactory: () -> DeviceTransport
     private let bridgeFactory: () -> VendorKeyBridge
+    private let keyboardTapFactory: (KeyboardInbox) -> KeyboardTriggerTapping?
+    private let keyboardInbox = KeyboardInbox()
+    private var keyboardTap: KeyboardTriggerTapping?
+    /// The app is recording a new trigger, so the tap stays out of the way.
+    private var keyboardRecording = false
     private let loadHostKeymap: () throws -> HostKeymap?
     private let saveHostKeymap: (HostKeymap) throws -> Void
     private let profileStore: AppProfileStore?
@@ -73,7 +80,9 @@ public final class NativeDeviceService: @unchecked Sendable {
         self.init(demo: demo, transportFactory: {
             if demo { return DemoHIDTransport() }
             return MacHIDTransport()
-        }, bridgeFactory: { VendorKeyBridge(environment: environment) }, heartbeatIdleTimeout: heartbeatIdleTimeout, wakeMonitorFactory: { demo ? nil : MacDeviceWakeMonitor() }, usageStore: demo ? nil : UsageStatisticsStore(),
+        }, bridgeFactory: { VendorKeyBridge(environment: environment) },
+                  keyboardTapFactory: { demo ? nil : KeyboardTriggerTap(inbox: $0) },
+                  heartbeatIdleTimeout: heartbeatIdleTimeout, wakeMonitorFactory: { demo ? nil : MacDeviceWakeMonitor() }, usageStore: demo ? nil : UsageStatisticsStore(),
                   profileStore: demo ? nil : AppProfileStore(), onChange: onChange)
     }
 
@@ -81,6 +90,7 @@ public final class NativeDeviceService: @unchecked Sendable {
          loadHostKeymap: @escaping () throws -> HostKeymap? = { try HostKeymapStore().load() },
          saveHostKeymap: @escaping (HostKeymap) throws -> Void = { try HostKeymapStore().save($0) },
          bridgeFactory: @escaping () -> VendorKeyBridge = { VendorKeyBridge() },
+         keyboardTapFactory: @escaping (KeyboardInbox) -> KeyboardTriggerTapping? = { _ in nil },
          batteryClock: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
          heartbeatIdleTimeout: TimeInterval? = nil,
          idleClock: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
@@ -96,6 +106,7 @@ public final class NativeDeviceService: @unchecked Sendable {
         self.saveHostKeymap = saveHostKeymap
         self.profileStore = profileStore
         self.bridgeFactory = bridgeFactory
+        self.keyboardTapFactory = keyboardTapFactory
         self.batteryClock = batteryClock
         self.idleClock = idleClock
         heartbeatIdleTimer.configure(timeout: heartbeatIdleTimeout, at: idleClock())
@@ -172,6 +183,8 @@ public final class NativeDeviceService: @unchecked Sendable {
     public func setPaused(_ paused: Bool) { enqueue(.pause(paused)) }
     /// The app in front chooses the profile.
     public func setFrontmostApplication(_ bundleIdentifier: String?) { enqueue(.frontmost(bundleIdentifier)) }
+    /// While the app records a keyboard trigger, the existing triggers are not watched, so the recorder sees every key.
+    public func setKeyboardRecording(_ recording: Bool) { enqueue(.keyboardRecording(recording)) }
     public func requestFnPermissions() { enqueue(.permissions) }
     public func checkFnPermissions() { enqueue(.checkPermissions) }
 
@@ -185,7 +198,11 @@ public final class NativeDeviceService: @unchecked Sendable {
         transport = transportFactory()
         wakeMonitor = wakeMonitorFactory()
         wakeMonitor?.onActivity = { [weak self] held in self?.receiveWakeActivity(held: held) }
-        if !demo { bridge = bridgeFactory() }
+        if !demo {
+            bridge = bridgeFactory()
+            keyboardTap = keyboardTapFactory(keyboardInbox)
+            keyboardInbox.onPush { [weak self] in self?.wake() }
+        }
         transport?.onKeyEvent = { [weak self] event in self?.receiveInput(event) }
         transport?.onPump = { [weak self] in self?.pumpInput() }
         state.demo = demo
@@ -200,6 +217,11 @@ public final class NativeDeviceService: @unchecked Sendable {
             for job in batch {
                 if case .stop(let date, let completion) = job {
                     disconnectDevice(at: date)
+                    keyboardTap?.stop()
+                    keyboardTap = nil
+                    receiveKeyboardSignals()
+                    bridge?.close()
+                    state.fn = bridge?.status ?? state.fn
                     publish()
                     condition.lock()
                     finished = true
@@ -269,6 +291,9 @@ public final class NativeDeviceService: @unchecked Sendable {
             case .pause(let paused):
                 state.paused = paused
                 synchronizeFn()
+            case .keyboardRecording(let recording):
+                keyboardRecording = recording
+                synchronizeFn()
             case .frontmost(let bundleIdentifier):
                 state.frontmostApplication = bundleIdentifier
                 synchronizeFn()
@@ -299,6 +324,7 @@ public final class NativeDeviceService: @unchecked Sendable {
     }
 
     private func tick() {
+        receiveKeyboardSignals()
         guard !isInputSuspended else { synchronizeFn(); publish(); return }
         let now = ProcessInfo.processInfo.systemUptime
         if wantsConnection && !state.connected && now >= nextConnect {
@@ -336,6 +362,7 @@ public final class NativeDeviceService: @unchecked Sendable {
             for event in events { receiveInput(event) }
             state.fn = bridge?.status ?? state.fn
         }
+        receiveKeyboardSignals()
         synchronizeWakeMonitor()
         synchronizeSoftwareOnline()
         publish()
@@ -539,8 +566,10 @@ public final class NativeDeviceService: @unchecked Sendable {
         suspendUsage(at: date)
         closeWakeMonitor()
         transport?.heartbeatEnabled = false
-        bridge?.synchronize(configuration: state.hostKeymap, connected: false, online: nil)
-        bridge?.close()
+        if let bridge { armKeyboard(bridge) }
+        bridge?.synchronize(configuration: bridgeConfiguration, connected: false, online: nil)
+        // Keyboard triggers do not need the Vibe Key and keep working.
+        bridge?.closeDevice()
         state.fn = bridge?.status ?? FnStatus()
         var handoffError: String?
         if state.connected && softwareOnline != false {
@@ -591,9 +620,40 @@ public final class NativeDeviceService: @unchecked Sendable {
                            online: state.heartbeatPausedForInactivity || softwareOnlineError != nil ? nil : state.online,
                            waitForIdle: unchanged)
         bridge.paused = state.paused
+        armKeyboard(bridge)
         bridge.pump()
         state.fn = bridge.status
         updateHeartbeat()
+    }
+
+    /// The configuration the bridge runs now. Device state changes keep it, so a profile's keyboard triggers are not cut off.
+    private var bridgeConfiguration: HostKeymap? { bridge?.activeConfiguration ?? state.hostKeymap }
+
+    /// Watches the triggers of the actions in effect; none while sleeping, stopping, paused or recording a new trigger.
+    private func armKeyboard(_ bridge: VendorKeyBridge) {
+        guard let keyboardTap else {
+            bridge.keyboardAvailable = false
+            bridge.keyboardTapError = nil
+            return
+        }
+        let triggers = isInputSuspended || keyboardRecording ? [] : bridge.armedTriggers
+        keyboardTap.arm(triggers)
+        bridge.keyboardAvailable = !triggers.isEmpty && keyboardTap.isRunning
+        bridge.keyboardTapError = triggers.isEmpty ? nil : keyboardTap.error
+    }
+
+    /// Trigger signals reach the bridge even while its keyboard gate is closed, so a release is never lost.
+    private func receiveKeyboardSignals() {
+        let signals = keyboardInbox.drain()
+        guard !signals.isEmpty, let bridge else { return }
+        signals.forEach(bridge.receiveKeyboard)
+        state.fn = bridge.status
+    }
+
+    private func wake() {
+        condition.lock()
+        condition.signal()
+        condition.unlock()
     }
 
     private func requestHeartbeatResume() {
@@ -626,7 +686,7 @@ public final class NativeDeviceService: @unchecked Sendable {
         state.heartbeatPausedForInactivity = true
         // Stop the heartbeat and host actions first; keep physical hold isolation so downs during the pause are not replayed on resume.
         transport?.heartbeatEnabled = false
-        bridge?.synchronize(configuration: state.hostKeymap, connected: true, online: nil)
+        bridge?.synchronize(configuration: bridgeConfiguration, connected: true, online: nil)
         state.fn = bridge?.status ?? FnStatus()
     }
 
@@ -653,7 +713,7 @@ public final class NativeDeviceService: @unchecked Sendable {
             transport.heartbeatEnabled = false
             state.heartbeatEnabled = false
             state.lastHeartbeat = nil
-            bridge?.synchronize(configuration: state.hostKeymap, connected: true, online: nil)
+            bridge?.synchronize(configuration: bridgeConfiguration, connected: true, online: nil)
             state.fn = bridge?.status ?? FnStatus()
         }
     }
@@ -666,14 +726,15 @@ public final class NativeDeviceService: @unchecked Sendable {
 
     private func suspendInputIfNeeded() {
         if isInputSuspended {
-            bridge?.synchronize(configuration: state.hostKeymap, connected: false, online: nil)
+            if let bridge { armKeyboard(bridge) }
+            bridge?.synchronize(configuration: bridgeConfiguration, connected: false, online: nil)
             updateHeartbeat()
         }
     }
 
     private func receiveInput(_ event: VendorKeyEvent) {
         guard !isInputSuspended else {
-            bridge?.synchronize(configuration: state.hostKeymap, connected: false, online: nil)
+            bridge?.synchronize(configuration: bridgeConfiguration, connected: false, online: nil)
             updateHeartbeat()
             return
         }
@@ -741,8 +802,10 @@ public final class NativeDeviceService: @unchecked Sendable {
 
     private func pumpInput() {
         checkHeartbeatIdleTimeout()
+        receiveKeyboardSignals()
         if isInputSuspended {
-            bridge?.synchronize(configuration: state.hostKeymap, connected: false, online: nil)
+            if let bridge { armKeyboard(bridge) }
+            bridge?.synchronize(configuration: bridgeConfiguration, connected: false, online: nil)
         } else {
             bridge?.pump()
         }

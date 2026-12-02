@@ -52,6 +52,10 @@ public struct FnStatus: Equatable, Sendable {
     public var events: Int
     /// Layers held on the device, lowest first; the highest one wins.
     public var activeLayers: [Int] = []
+    /// Keyboard triggers are being watched and their gestures run.
+    public var keyboardActive = false
+    /// Why keyboard triggers cannot work, such as missing permission or a disabled event tap.
+    public var keyboardError: String?
 
     public var missingPermissions: [InputPermission] {
         var missing: [InputPermission] = []
@@ -314,6 +318,7 @@ final class NativeFnBackend: FnBackend {
         // Fn down and up are both flagsChanged; a normal key event cannot replace them.
         event.type = .flagsChanged
         event.flags = flags
+        event.setIntegerValueField(.eventSourceUserData, value: MacKeyEmitter.ownEventMarker)
         // Input methods such as Doubao listen at the HID level; posting at the later session level would bypass those listeners.
         event.post(tap: .cghidEventTap)
         inputLog.info("Fn event posted: pressed=\(pressed), flags=\(flags.rawValue)")

@@ -161,3 +161,44 @@ The PR workflow also checks the legacy protocol suites and builds a DMG with an 
 [CONFIRMED] After adding Repeat mode, 225 native tests passed, covering the 2–20 count range, 40/80 ms scheduling, completing a sequence after physical release, no catch-up bursts after worker delays, shared keys, failure cancellation and release retries, draft saving, and configuration round trips. The Debug build and strict signature verification passed with the existing keychain identity. Live Chinese and English UI checks covered the Repeat menu, minimum/maximum counts, hidden options for rotary controls, and discarding the draft; the saved configuration SHA-256 was unchanged. The physical effect of Repeat in specific target applications has not yet been verified.
 
 [CONFIRMED] The user subsequently reported that Repeat could not be selected in the popup menu; the earlier accessibility action checks did not establish reliable mouse interaction. Mode selection now uses three directly clickable buttons inside the main window, without changing action or persistence behavior. A separate issue was reproduced in the count controls: only the icon center responded, while transparent padding did not. The hit region now explicitly covers the entire button cell. After building with the existing keychain signing identity, coordinate-based mouse checks verified switching between Repeat, Hold, and Tap Once, and count changes of 2→3→2 through clicks near the button edges. The saved configuration SHA-256 remained unchanged. The internal system cause of the native menu failure has not been independently established.
+
+## 6. Keyboard triggers
+
+The Mac keyboard is a second input device next to the Vibe Key. A **keyboard trigger** is one of:
+
+- a key combination: modifiers plus one key that is not a modifier, such as ⌃⌥K, ⌘⇧Space, or F13 on its own;
+- a modifier on its own, with left and right told apart, such as Right ⌘ or Left ⌥.
+
+Each trigger is one more control of the keymap, with its own index (100–131, at most 32 triggers). It has the same gestures as a Vibe Key key: press, double press and long press, each with its own action, output mode (Hold, Tap Once, Repeat, Auto-repeat), tap count, and Before/After actions. Holding a trigger drives hold-to-talk dictation exactly as holding a Vibe Key key does. Layers and per-app profiles apply to triggers the same way; each profile has its own triggers, and duplicating a profile copies them. Triggers work whether or not the Vibe Key is connected.
+
+### Editing
+
+Choose **Keyboard** in the switcher above the device area. **Add trigger** opens a recorder: press the combination, or press and release one modifier on its own. The **Modifier alone** menu offers the eight side-specific modifiers without pressing them. The recorder rejects what a trigger cannot use, such as Esc on its own (reserved for cancelling dictation) or Caps Lock, and says why; Fn is ignored. While it records, the keyboard tap is off, so an existing trigger's chord reaches the recorder instead of firing. A combination that another trigger already uses is refused with a notice naming that trigger. Each row has **Rename**, **Record again** (keeps the actions) and **Remove** (also removes the trigger's overrides on every layer). Trigger edits are draft edits like everything else and take effect after **Save to This Mac**.
+
+### Matching
+
+- A combination matches exactly: the modifiers held must be exactly the trigger's modifiers, told apart by side. Right ⌘ K does not match a Left ⌘ K trigger, and ⌘⇧K does not match ⌘K. Fn and Caps Lock are ignored.
+- A lone-modifier trigger fires only when that modifier was pressed and released, or held past the long-press threshold, with no other key, modifier, click or scroll in between. ⌘C therefore never counts as a ⌘ tap.
+- A lone modifier fires on release. Holding it alone past the long-press threshold starts the long-press action, or the press action as a hold when there is no long-press action. Double press works as for a key.
+- Keys Molanzi itself sends carry a private marker in `eventSourceUserData` (`0x4D4C5A49`) and never trigger anything.
+- While a trigger is held, the keys it sends leave out the trigger's own modifiers: ⌃⌥K mapped to ⌘C sends ⌘C, not ⌃⌥⌘C.
+
+### Blocking
+
+A combination with an action on any layer is consumed: the app in front receives neither its key-down, its autorepeat nor its key-up. A modifier on its own cannot be blocked and always passes through, so apps still see Right ⌘ pressed and released. A combination with no action on any layer is not watched at all.
+
+- [INFERRED] System shortcuts such as ⌘Space and ⌘Tab may be handled by macOS before a session event tap sees them, so they may not be blockable or may not fire. To be checked by hand.
+- [INFERRED] Apps that read the combined session modifier state can still see a held trigger's modifiers.
+
+### Permissions and Secure Input
+
+Watching and blocking keys uses an active session event tap, which needs both Accessibility and Input Monitoring, the same permissions the Vibe Key already uses. When the tap cannot be created or macOS disables it, the Keyboard panel shows a banner, for example "Keyboard triggers need Accessibility and Input Monitoring permission."; it is never ignored silently. The window header shows **Keyboard on** while triggers are being watched.
+
+When an app turns on Secure Input, usually a password field or some terminals, macOS hides key events from every event tap. The Keyboard panel then shows "Secure input is on, so keyboard triggers can't see keys." Triggers resume once Secure Input is off.
+
+### Compatibility
+
+Triggers are stored in new keys (`keyboardTriggers`, `keyboardControls`, and `keyboardControls` inside a layer), written only when a trigger exists, with no version bump. Configurations without triggers keep their old shape, and an older Molanzi still loads a configuration with triggers and runs its Vibe Key controls. An older Molanzi that saves the configuration drops the triggers.
+
+Real consumption by the event tap, system shortcuts and the Secure Input banner need the signed app and a physical keyboard; they are not yet verified by hand.
+
