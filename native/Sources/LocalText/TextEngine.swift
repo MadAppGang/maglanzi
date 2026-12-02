@@ -29,7 +29,8 @@ public enum ChatFormat: String, Sendable {
         if source.contains("<|turn>") { return try ChatFormat.gemmaEmptyThought.pieces(model) }
         if source.contains("<|im_start|>") { return try (source.contains("<think>") ? ChatFormat.chatMLEmptyThink : .chatML).pieces(model) }
         let system = "\u{1}SYSTEM\u{1}", user = "\u{1}USER\u{1}"
-        let strings = ["system", system, "user", user].map { strdup($0) }
+        let names: [String] = ["system", system, "user", user]
+        let strings = names.map { strdup($0) }
         defer { strings.forEach { free($0) } }
         var messages = [llama_chat_message(role: strings[0], content: strings[1]), llama_chat_message(role: strings[2], content: strings[3])]
         var buffer = [CChar](repeating: 0, count: 16_384)
