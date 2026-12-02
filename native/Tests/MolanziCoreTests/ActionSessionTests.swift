@@ -465,8 +465,39 @@ final class ActionSessionTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(DictationPreset.self, from: JSONEncoder().encode(full)), full)
     }
 
+    func testLanguagesAreOneSettingForEveryPreset() throws {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "languages-" + UUID().uuidString))
+        XCTAssertEqual(SpokenLanguages.apply(DictationPreset(), defaults).languages, [])
+        SpokenLanguages.save(["en", "uk", "xx"], defaults)
+        XCTAssertEqual(SpokenLanguages.apply(DictationPreset(), defaults).languages, ["en", "uk"])
+        // Presets never save them.
+        let preset = SpokenLanguages.apply(DictationPreset(), defaults)
+        XCTAssertFalse(String(decoding: try JSONEncoder().encode(preset), as: UTF8.self).contains("languages"))
+        XCTAssertEqual(SpokenLanguages.list(["en", "pl", "uk"]), "English, Polish or Ukrainian")
+    }
+
     func testDictionaryTextBecomesUniqueTerms() {
         XCTAssertEqual(DictationPreset.terms("Olanzi, Vibe Key\n\n Olanzi \nAU05,"), ["Olanzi", "Vibe Key", "AU05"])
+    }
+
+    func testAnyOtherKeyStopsADictationThatAClickStarted() {
+        let bridge = makeBridge(map(.dictation(DictationPreset())))
+        click(bridge)
+        advance(bridge, by: 1)
+        let before = events
+        press(bridge, 2)
+        XCTAssertEqual(dictation?.finished, 1)
+        release(bridge, 2)
+        advance(bridge, by: 1)
+        // The key that stopped it does not do its own action.
+        XCTAssertEqual(events, before)
+        // Once stopped, the key works as usual again.
+        dictation?.state = .finished("text")
+        advance(bridge, by: 1)
+        let delivered = events
+        press(bridge, 2); release(bridge, 2)
+        advance(bridge, by: 1)
+        XCTAssertNotEqual(events, delivered)
     }
 
     func testDoublePressTogglesDictation() {

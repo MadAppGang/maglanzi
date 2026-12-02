@@ -65,6 +65,8 @@ public struct DictationProgress: Equatable, Sendable {
     public var microphone: String?
     /// The newest peak levels in decibels, oldest first.
     public var levels: [Float] = []
+    /// Every peak level since the recording started, oldest first.
+    public var history: [Float] = []
     public enum Hearing: Equatable, Sendable { case sound, quiet, nothing }
     /// quiet: no voice for a while. nothing: the microphone has sent no sound at all.
     public var hearing = Hearing.sound
@@ -76,6 +78,7 @@ public struct DictationProgress: Equatable, Sendable {
 
     mutating func hear(_ level: Float, at now: Date) {
         levels.append(level)
+        history.append(level)
         if levels.count > Self.levelCount { levels.removeFirst(levels.count - Self.levelCount) }
         if level > -90 { anySignal = true }
         // The wait counts from the first reading, so a slow start is no silence.
@@ -185,8 +188,35 @@ public final class DictationMonitor: ObservableObject, @unchecked Sendable {
     private let lock = NSLock()
     private var pending: DictationProgress?
     private var scheduled = false
+    private var jobs: [WeakJob] = []
+    private struct WeakJob { weak var job: VoiceJob? }
 
     public init() {}
+
+    /// Remembers a running dictation so it can be cancelled from outside the action that started it.
+    public func track(_ job: VoiceJob) {
+        lock.lock()
+        jobs = jobs.filter { $0.job.map(Self.running) ?? false } + [WeakJob(job: job)]
+        lock.unlock()
+    }
+
+    /// Stops every dictation still recording or processing; nothing is pasted, copied or saved.
+    @discardableResult
+    public func cancelRunning() -> Bool {
+        lock.lock()
+        let running = jobs.compactMap(\.job).filter(Self.running)
+        jobs = []
+        lock.unlock()
+        running.forEach { $0.cancel() }
+        return !running.isEmpty
+    }
+
+    private static func running(_ job: VoiceJob) -> Bool {
+        switch job.state {
+        case .recording, .processing: return true
+        case .finished, .failed: return false
+        }
+    }
 
     public func receive(_ value: DictationProgress) {
         lock.lock()

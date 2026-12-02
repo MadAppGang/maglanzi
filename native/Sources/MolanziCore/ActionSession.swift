@@ -80,6 +80,13 @@ final class ActionSessionEngine {
         sessions.append(Session(index: index, id: id, plan: plan, phase: phase))
     }
 
+    /// Any other key ends a dictation that a click started, as the dictation key would. True when one was running.
+    func stopDictation(pressing index: Int) -> Bool {
+        let running = sessions.filter { $0.isDictation && $0.toggles && !$0.released && $0.index != index }
+        running.forEach { $0.released = true }
+        return !running.isEmpty
+    }
+
     func end(index: Int, id: Int) { sessions.first { $0.index == index && $0.id == id && $0.plan.followsRelease }?.released = true }
 
     /// Disconnect, sleep, configuration change or lost permission: stop the main action; a gesture already under way still runs its after action.

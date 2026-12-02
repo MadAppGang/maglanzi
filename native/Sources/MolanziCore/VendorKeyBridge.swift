@@ -16,6 +16,8 @@ final class VendorKeyBridge {
     private let sessions: ActionSessionEngine
     private var held: [Int: [KeyEntry]] = [:]
     private var pendingReleases = Set<Int>()
+    /// Keys whose press stopped a dictation; their release does nothing either.
+    private var stoppers = Set<Int>()
     private var connected = false
     private var online: Bool?
     private var nextCheck: TimeInterval = 0
@@ -145,6 +147,13 @@ final class VendorKeyBridge {
         pump()
         guard base.active, !paused else { router.observeWhileSuspended(event); return }
         log.debug("AU05 vendor key: control=\(event.index), pressed=\(event.pressed)")
+        // The three keys and the knob press stop a running dictation instead of doing their own action.
+        if event.index < 4, event.pressed ? sessions.stopDictation(pressing: event.index) && stoppers.insert(event.index).inserted
+                                          : stoppers.remove(event.index) != nil {
+            pumpActions()
+            updatePressed()
+            return
+        }
         router.toggled = sessions.toggled
         process(router.receive(event, at: now()))
         pumpActions()

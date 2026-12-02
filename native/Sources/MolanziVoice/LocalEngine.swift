@@ -62,16 +62,26 @@ final class LocalEngine: @unchecked Sendable {
     }
 
     func transcribe(_ audio: Data, preset: DictationPreset) async throws -> String {
-        if preset.speechModel == LocalModels.apple { return try await AppleSpeech.transcribe(audio, terms: preset.dictionary) }
-        return try await transcribe(Wave.samples(audio), path: LocalModels.path(preset.speechModel), terms: preset.dictionary)
+        if preset.speechModel == LocalModels.apple {
+            return try await AppleSpeech.transcribe(audio, terms: preset.dictionary, languages: preset.languages)
+        }
+        return try await transcribe(Wave.samples(audio), path: LocalModels.path(preset.speechModel), terms: preset.dictionary,
+                                    languages: preset.languages)
     }
 
-    func transcribe(_ samples: [Float], path: String, terms: [String]) async throws -> String {
+    /// One language is passed to a model that knows several; with more, the model detects which one is spoken.
+    static func language(_ wanted: [String], supported: [String]) -> String? {
+        guard wanted.count == 1, supported.count > 1, supported.contains(wanted[0]) else { return nil }
+        return wanted[0]
+    }
+
+    func transcribe(_ samples: [Float], path: String, terms: [String], languages: [String] = []) async throws -> String {
         let model: TranscribeCpp.Model = try await withCheckedThrowingContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async { continuation.resume(with: Result { try self.model(path) }) }
         }
         try Task.checkCancellation()
-        let options = RunOptions(vocabulary: model.supports(.vocabulary) ? terms : [])
+        var options = RunOptions(vocabulary: model.supports(.vocabulary) ? terms : [])
+        options.language = Self.language(languages, supported: (try? model.capabilities.languages) ?? [])
         let session = try model.session()
         return try await session.run(samples, options: options).text
     }
@@ -148,14 +158,14 @@ public enum AppleSpeech {
         return false
     }
 
-    static func transcribe(_ audio: Data, terms: [String]) async throws -> String {
+    static func transcribe(_ audio: Data, terms: [String], languages: [String] = []) async throws -> String {
         #if compiler(>=6.2)
         if #available(macOS 26, *) {
             let url = FileManager.default.temporaryDirectory.appendingPathComponent("molanzi-\(UUID().uuidString).wav")
             FileManager.default.createFile(atPath: url.path, contents: nil, attributes: [.posixPermissions: 0o600])
             defer { try? FileManager.default.removeItem(at: url) }
             try audio.write(to: url)
-            return try await run(url, terms: terms)
+            return try await run(url, terms: terms, languages: languages)
         }
         #endif
         throw VoiceError.provider("Apple speech recognition needs macOS 26 or later.")
@@ -163,9 +173,10 @@ public enum AppleSpeech {
 
     #if compiler(>=6.2)
     @available(macOS 26, *)
-    private static func run(_ url: URL, terms: [String]) async throws -> String {
+    private static func run(_ url: URL, terms: [String], languages: [String]) async throws -> String {
         var locale: Locale?
-        for language in Locale.preferredLanguages {
+        // The chosen languages first, then the Mac's own.
+        for language in languages + Locale.preferredLanguages {
             locale = await SpeechTranscriber.supportedLocale(equivalentTo: Locale(identifier: language))
             if locale != nil { break }
         }

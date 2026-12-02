@@ -154,6 +154,26 @@ final class VoiceTests: XCTestCase {
         } else { XCTFail("no prompt") }
     }
 
+    func testChosenLanguagesReachEachProviderTheWayItTakesThem() {
+        func options(_ provider: VoiceProvider, _ languages: [String], model: String = "m") -> ProviderOptionsProbe {
+            UnifiedVoiceBackend.speechOptions(DictationPreset(speechProvider: provider, speechModel: model, languages: languages))
+        }
+        XCTAssertEqual(options(.openAI, ["uk"]), ["openai": ["language": "uk"]])
+        XCTAssertEqual(options(.groq, ["en", "uk"]), ["groq": ["prompt": "The speaker speaks English or Ukrainian."]])
+        XCTAssertEqual(options(.google, ["en", "uk"])["google"]?["languageCodes"], ["en", "uk"])
+        XCTAssertEqual(options(.mistral, ["pl"]), ["mistral": ["language": "pl"]])
+        XCTAssertEqual(options(.deepgram, ["uk"], model: "nova-3")["deepgram"]?["language"], "uk")
+        XCTAssertEqual(options(.deepgram, ["en", "uk"], model: "nova-3")["deepgram"]?["language"], "multi")
+        XCTAssertNil(options(.deepgram, ["en", "uk"], model: "base")["deepgram"]?["language"])
+        let preset = DictationPreset(speechProvider: .google, speechModel: "gemini-3-flash", textProvider: .openAI, languages: ["en", "pl", "uk"])
+        XCTAssertTrue(UnifiedVoiceBackend.promptInstructions(preset).contains("English, Polish or Ukrainian"))
+        XCTAssertTrue(UnifiedVoiceBackend.cleanupInstructions(preset).contains("speaks only English, Polish or Ukrainian"))
+        XCTAssertTrue(UnifiedVoiceBackend.speechSummary(preset).contains("languages: en, pl, uk"))
+        XCTAssertEqual(LocalEngine.language(["uk"], supported: ["en", "uk"]), "uk")
+        XCTAssertNil(LocalEngine.language(["uk"], supported: ["en"]))
+        XCTAssertNil(LocalEngine.language(["en", "uk"], supported: ["en", "uk"]))
+    }
+
     func testDeepgramReceivesEveryTermOnce() {
         let preset = DictationPreset(speechProvider: .deepgram, speechModel: "nova-3-general", dictionary: ["Vibe Key", "C++"])
         let url = UnifiedVoiceBackend.deepgramURL(URL(string: "https://api.deepgram.com/v1/listen?model=nova-3-general")!, preset)

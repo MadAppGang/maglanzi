@@ -45,7 +45,7 @@ public struct PresetTranscriber: MeetingTranscribing {
     public let preset: DictationPreset
 
     public init(preset: DictationPreset) {
-        var preset = preset
+        var preset = SpokenLanguages.apply(preset)
         if preset.speechProvider != .local { preset.speechModel = VoiceModelCatalog.recordingModel(preset.speechModel) }
         self.preset = preset
     }

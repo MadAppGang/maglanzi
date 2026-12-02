@@ -401,6 +401,7 @@ final class VoiceDictationJob: VoiceJob, @unchecked Sendable {
 public enum VoiceDictation {
     /// The system asks for the microphone on first use.
     public static func start(_ preset: DictationPreset, observer: DictationObserver = DictationObserver()) -> VoiceJob {
+        let preset = SpokenLanguages.apply(preset)
         let backend = UnifiedVoiceBackend()
         var live: LiveTranscribing? = LiveDialects.make(preset).map { dialect in
             // The Keychain is read by the session's own task, never on the caller's thread.
@@ -436,7 +437,7 @@ final class SavedRecording: VoiceRecording {
 extension VoiceDictation {
     /// Transcribes a kept recording; nothing is pasted or copied.
     public static func transcribeAgain(_ audio: Data, id: UUID, preset: DictationPreset, observer: DictationObserver) {
-        run(audio, id: id, preset: preset, backend: UnifiedVoiceBackend(), observer: observer)
+        run(audio, id: id, preset: SpokenLanguages.apply(preset), backend: UnifiedVoiceBackend(), observer: observer)
     }
 
     static func run(_ audio: Data, id: UUID, preset: DictationPreset, backend: VoiceBackend, observer: DictationObserver) {

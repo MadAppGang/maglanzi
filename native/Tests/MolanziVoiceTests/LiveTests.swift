@@ -471,6 +471,13 @@ final class LiveTests: XCTestCase {
         XCTAssertTrue(try body("scribe_v3", smart: false).contains("name=\"no_verbatim\"\r\n\r\nfalse\r\n"))
         XCTAssertFalse(try body("scribe_v1").contains("no_verbatim"))
         XCTAssertFalse(try body("scribe_v1").contains("keyterms"))
+        let one = DictationPreset(speechProvider: .elevenLabs, speechModel: "scribe_v2", languages: ["uk"])
+        let request = try ElevenLabsBatch.request(Data(), preset: one, key: "k", boundary: "B")
+        XCTAssertTrue(String(decoding: request.httpBody!, as: UTF8.self).contains("name=\"language_code\"\r\n\r\nuk\r\n"))
+        var two = one
+        two.languages = ["en", "uk"]
+        XCTAssertFalse(String(decoding: try ElevenLabsBatch.request(Data(), preset: two, key: "k", boundary: "B").httpBody!, as: UTF8.self).contains("language_code"))
+        XCTAssertTrue(try ElevenLabsLive(one).request(key: "k", endpoint: nil).url!.query!.contains("language_code=uk"))
     }
 
     func testMicrophoneAudioBecomes16kHzMono() throws {
@@ -522,6 +529,7 @@ final class LiveTests: XCTestCase {
         XCTAssertEqual(progress.hearing, .quiet)
         for index in 0..<300 { hear(-30, 5 + Double(index)) }
         XCTAssertEqual(progress.levels.count, 100)
+        XCTAssertEqual(progress.history.count, 306)
         XCTAssertEqual(MicrophoneStreamer.decibels(Data([0, 0, 0, 0])), -120)
         XCTAssertEqual(MicrophoneStreamer.decibels(Data([0x00, 0x40])), -6.02, accuracy: 0.01)
     }
@@ -544,6 +552,20 @@ final class LiveTests: XCTestCase {
         job.cancel()
         job.measure(at: now.addingTimeInterval(4))
         XCTAssertEqual(job.progress.levels.count, 2)
+    }
+
+    func testMonitorCancelsTheRunningDictationAtOnce() {
+        final class Recorder: VoiceRecording {
+            func start() throws {}
+            func stop() -> Data? { Data(count: 64_000) }
+        }
+        let monitor = DictationMonitor()
+        let job = VoiceDictationJob(preset: DictationPreset(), backend: UnifiedVoiceBackend(key: { _, _ in nil }), recorder: Recorder(), playsSounds: false)
+        job.begin(authorized: true)
+        monitor.track(job)
+        XCTAssertTrue(monitor.cancelRunning())
+        XCTAssertEqual(job.progress.phase, .cancelled)
+        XCTAssertFalse(monitor.cancelRunning())
     }
 
     @MainActor

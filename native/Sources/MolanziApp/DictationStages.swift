@@ -7,12 +7,18 @@ enum WordChange: Equatable {
 
     static let limit = 1_500
 
-    static func between(_ old: String, _ new: String) -> [WordChange] {
+    /// With `loose`, a word that changed only its case or punctuation counts as kept, in its new form.
+    static func between(_ old: String, _ new: String, loose: Bool = false) -> [WordChange] {
         let before = old.split(whereSeparator: \.isWhitespace).map(String.init)
         let after = new.split(whereSeparator: \.isWhitespace).map(String.init)
         guard before.count <= limit, after.count <= limit else { return [.removed(old), .added(new)] }
+        let key: (String) -> String = { word in
+            guard loose else { return word }
+            let letters = word.lowercased().filter { $0.isLetter || $0.isNumber }
+            return letters.isEmpty ? word : letters
+        }
         var removed = Set<Int>(), added = Set<Int>()
-        for change in after.difference(from: before) {
+        for change in after.map(key).difference(from: before.map(key)) {
             switch change {
             case .remove(let offset, _, _): removed.insert(offset)
             case .insert(let offset, _, _): added.insert(offset)
@@ -26,6 +32,25 @@ enum WordChange: Equatable {
             else { result.append(.same(after[j])); i += 1; j += 1 }
         }
         return result
+    }
+
+    /// A correction still being written covers only the start of the transcript. Compares it with the
+    /// stretch of the transcript that matches it best, and returns the rest of the transcript as pending.
+    static func partial(_ old: String, _ new: String) -> (changes: [WordChange], pending: [String]) {
+        let before = old.split(whereSeparator: \.isWhitespace).map(String.init)
+        let written = new.split(whereSeparator: \.isWhitespace).count
+        guard before.count <= limit, written <= limit else { return (between(old, new, loose: true), []) }
+        var best: (cost: Int, count: Int, changes: [WordChange]) = (.max, 0, [])
+        for count in max(0, written - 10)...min(before.count, written + 15) {
+            let changes = between(before.prefix(count).joined(separator: " "), new, loose: true)
+            // A replaced word costs one, as a dropped or an added word does.
+            let removed = changes.filter { if case .removed = $0 { return true } else { return false } }.count
+            let added = changes.filter { if case .added = $0 { return true } else { return false } }.count
+            let cost = max(removed, added)
+            // On a tie the longer stretch wins, so dropped filler words show as removed.
+            if cost <= best.cost { best = (cost, count, changes) }
+        }
+        return (best.changes, Array(before.dropFirst(best.count)))
     }
 
     static func text(_ changes: [WordChange]) -> Text {

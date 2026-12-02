@@ -20,6 +20,7 @@ protocol MeetingDiarizing: Sendable {
 enum MeetingDiarizers {
     /// nil when the preset's provider cannot tell voices apart.
     static func make(_ preset: DictationPreset) -> MeetingDiarizing? {
+        let preset = SpokenLanguages.apply(preset)
         switch preset.speechProvider {
         case .elevenLabs: return ElevenLabsDiarizer(preset: preset)
         case .deepgram: return DeepgramDiarizer(preset: preset)
@@ -111,6 +112,9 @@ struct DeepgramDiarizer: MeetingDiarizing {
         parts.queryItems = [URLQueryItem(name: "model", value: preset.speechModel), URLQueryItem(name: "punctuate", value: "true"),
                             URLQueryItem(name: "smart_format", value: String(preset.smartFormatting)),
                             URLQueryItem(name: "diarize", value: String(identifySpeakers))]
+        if case .string(let language)? = UnifiedVoiceBackend.speechOptions(preset)["deepgram"]?["language"] {
+            parts.queryItems?.append(URLQueryItem(name: "language", value: language))
+        }
         guard let url = parts.url else { throw VoiceError.unsupportedProvider }
         var request = URLRequest(url: UnifiedVoiceBackend.deepgramURL(url, preset), timeoutInterval: MeetingDiarizers.timeout)
         request.httpMethod = "POST"

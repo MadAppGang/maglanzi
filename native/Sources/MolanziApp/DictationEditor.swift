@@ -104,6 +104,7 @@ struct DictationEditor: View {
                 }
                 formatting
             }
+            caption("Languages: " + (SpokenLanguages.saved().isEmpty ? "" : SpokenLanguages.list(SpokenLanguages.saved()) + ". ") + languagesNote)
         }
     }
 
@@ -128,6 +129,28 @@ struct DictationEditor: View {
         }
         return preset.speechModel == "scribe_v1" ? "Smart leaves out sound tags such as (laughter)."
             : "Smart removes filler words, false starts, and sound tags. Grammar is left to text cleanup."
+    }
+
+    private var languagesNote: String {
+        let languages = SpokenLanguages.saved()
+        guard !languages.isEmpty else { return "Any language: choose the languages you speak in Settings so the provider never picks another one." }
+        let name = Self.providerName(preset.speechProvider)
+        let cleanup = preset.textProvider == nil ? "" : " Text cleanup is told the same."
+        if languages.count == 1 {
+            switch preset.speechProvider {
+            case .anthropic, .openRouter, .custom: return name + " does not take a language." + cleanup
+            case .local where preset.speechModel == LocalModels.apple: return "macOS recognizes " + SpokenLanguages.name(languages[0]) + " when it supports it." + cleanup
+            default: return name + " recognizes only " + SpokenLanguages.name(languages[0]) + "." + cleanup
+            }
+        }
+        switch preset.speechProvider {
+        case .google: return name + " recognizes only these languages." + cleanup
+        case .deepgram where preset.speechModel.hasPrefix("nova-3") || preset.speechModel.hasPrefix("nova-2"):
+            return name + " switches between languages as you speak." + cleanup
+        case .openAI, .groq: return name + " is told these languages in its recognition prompt." + cleanup
+        case .local where preset.speechModel == LocalModels.apple: return "macOS uses the first of these it supports." + cleanup
+        default: return name + " takes only one language, so it detects among all of them; choose one to limit it." + cleanup
+        }
     }
 
     // MARK: Dictionary

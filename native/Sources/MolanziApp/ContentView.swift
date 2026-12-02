@@ -29,6 +29,7 @@ struct ContentView: View {
             }
             LoginItemSettingsView(model: model)
             DictationDisplaySettings()
+            SpokenLanguageSettings()
             LayerDisplaySettings()
             deviceSettings
             profiles

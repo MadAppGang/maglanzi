@@ -160,27 +160,40 @@ struct UnifiedVoiceBackend: VoiceBackend {
 
     static func speechOptions(_ preset: DictationPreset) -> ProviderOptions {
         let terms = preset.dictionary
+        let languages = preset.languages
+        let single = languages.count == 1 ? languages[0] : nil
         var options: [String: JSONValue] = [:]
         switch preset.speechProvider {
         case .google:
             options["mode"] = .string(preset.smartFormatting ? "SMART" : "VERBATIM")
             if !terms.isEmpty { options["customVocabulary"] = .array(terms.map { .string($0) }) }
+            if !languages.isEmpty { options["languageCodes"] = .array(languages.map { .string($0) }) }
             return ["google": options]
         case .deepgram:
             options["smartFormat"] = .bool(preset.smartFormatting)
             options["punctuate"] = .bool(true)
+            // With several languages, the multilingual mode switches between them.
+            if let single { options["language"] = .string(single) }
+            else if languages.count > 1, preset.speechModel.hasPrefix("nova-3") || preset.speechModel.hasPrefix("nova-2") {
+                options["language"] = .string("multi")
+            }
             return ["deepgram": options]
         case .mistral:
+            if let single { options["language"] = .string(single) }
             // Terms must be single words here.
             var seen = Set<String>()
             let words = terms.flatMap { $0.components(separatedBy: .whitespaces) }.filter { !$0.isEmpty && seen.insert($0).inserted }
-            return words.isEmpty ? [:] : ["mistral": ["contextBias": .array(words.prefix(100).map { .string($0) })]]
+            if !words.isEmpty { options["contextBias"] = .array(words.prefix(100).map { .string($0) }) }
+            return options.isEmpty ? [:] : ["mistral": options]
         case .openAI, .groq:
-            guard !terms.isEmpty else { return [:] }
+            if let single { options["language"] = .string(single) }
             // These models read only a short prompt, so keep the whole terms that fit.
-            var prompt = ""
-            for term in terms where prompt.count + term.count < 600 { prompt += (prompt.isEmpty ? "" : ", ") + term }
-            return [preset.speechProvider == .openAI ? "openai" : "groq": ["prompt": .string("Vocabulary: " + prompt + ".")]]
+            var prompt = languages.count > 1 ? "The speaker speaks " + SpokenLanguages.list(languages) + ". " : ""
+            var vocabulary = ""
+            for term in terms where vocabulary.count + term.count < 600 { vocabulary += (vocabulary.isEmpty ? "" : ", ") + term }
+            if !vocabulary.isEmpty { prompt += "Vocabulary: " + vocabulary + "." }
+            if !prompt.isEmpty { options["prompt"] = .string(prompt.trimmingCharacters(in: .whitespaces)) }
+            return options.isEmpty ? [:] : [preset.speechProvider == .openAI ? "openai" : "groq": options]
         // ElevenLabs options are sent by its own request.
         case .local, .elevenLabs, .anthropic, .openRouter, .custom: return [:]
         }
@@ -211,6 +224,7 @@ struct UnifiedVoiceBackend: VoiceBackend {
             ? "Drop filler words, apply the speaker's own corrections, and fix grammar, punctuation and formatting without changing the meaning."
             : "Write every word exactly as spoken."
         if !preset.dictionary.isEmpty { text += "\nUse these spellings when they are spoken: " + preset.dictionary.joined(separator: ", ") }
+        if !preset.languages.isEmpty { text += "\nThe speech is in " + SpokenLanguages.list(preset.languages) + ". Never translate it." }
         return text
     }
 
@@ -241,6 +255,7 @@ struct UnifiedVoiceBackend: VoiceBackend {
     static func speechSummary(_ preset: DictationPreset) -> String {
         var parts = [preset.speechProvider.rawValue, preset.speechModel]
         if [.google, .elevenLabs, .deepgram].contains(preset.speechProvider) { parts.append(preset.smartFormatting ? "smart" : "verbatim") }
+        if !preset.languages.isEmpty { parts.append("languages: " + preset.languages.joined(separator: ", ")) }
         if !preset.dictionary.isEmpty { parts.append("dictionary: " + preset.dictionary.joined(separator: ", ")) }
         return parts.joined(separator: " · ")
     }
@@ -255,6 +270,10 @@ struct UnifiedVoiceBackend: VoiceBackend {
         if !preset.dictionary.isEmpty {
             text += "\n\nThe speaker uses these terms. Correct misrecognized versions of them to exactly this spelling: "
                 + preset.dictionary.joined(separator: ", ")
+        }
+        if !preset.languages.isEmpty {
+            text += "\n\nThe speaker speaks only " + SpokenLanguages.list(preset.languages)
+                + ". Words that look like another language are misrecognized: correct them within these languages."
         }
         if !preset.corrections.isEmpty {
             text += "\n\nThe speaker corrected these mistakes before. Make the same correction where it fits the context:\n"

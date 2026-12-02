@@ -134,6 +134,41 @@ public struct DictationCorrection: Codable, Equatable, Sendable {
     }
 }
 
+/// The languages a preset can be limited to: those the speech providers recognize well.
+public enum SpokenLanguages {
+    public static let codes = ["en", "uk", "ru", "pl", "de", "fr", "es", "it", "pt", "nl", "cs", "sk", "ro", "bg", "hr", "sr",
+                               "sl", "hu", "el", "tr", "sv", "da", "no", "fi", "et", "lv", "lt", "be", "ka", "hy", "he", "ar",
+                               "fa", "hi", "ur", "bn", "ta", "th", "vi", "id", "ms", "tl", "zh", "ja", "ko", "ca"]
+
+    /// The languages the user speaks, for every dictation, re-transcription and meeting.
+    public static let key = "spokenLanguages"
+
+    public static func saved(_ defaults: UserDefaults = .standard) -> [String] {
+        (defaults.stringArray(forKey: key) ?? []).filter(codes.contains)
+    }
+
+    public static func save(_ languages: [String], _ defaults: UserDefaults = .standard) {
+        defaults.set(languages, forKey: key)
+    }
+
+    public static func apply(_ preset: DictationPreset, _ defaults: UserDefaults = .standard) -> DictationPreset {
+        var preset = preset
+        preset.languages = saved(defaults)
+        return preset
+    }
+
+    public static func name(_ code: String) -> String {
+        Locale(identifier: "en").localizedString(forLanguageCode: code) ?? code
+    }
+
+    /// "English", "English or Ukrainian", "English, Polish or Ukrainian".
+    public static func list(_ codes: [String]) -> String {
+        let names = codes.map(name)
+        guard names.count > 1 else { return names.first ?? "" }
+        return names.dropLast().joined(separator: ", ") + " or " + names.last!
+    }
+}
+
 /// All dictation settings. API keys live in the Keychain and never in the profile.
 public struct DictationPreset: Codable, Equatable, Sendable {
     public static let maximumInstructions = 32_000
@@ -160,13 +195,16 @@ public struct DictationPreset: Codable, Equatable, Sendable {
     public var smartFormatting: Bool
     /// Live models only: the text model works while the user still speaks.
     public var correctsEarly: Bool
+    /// ISO 639-1 codes of the languages spoken, from Settings; empty lets the provider detect any language.
+    /// Set when a dictation starts; not part of the saved preset.
+    public var languages: [String] = []
     /// Set when a dictation starts; not part of the saved preset.
     public var corrections: [DictationCorrection] = []
 
     public init(speechProvider: VoiceProvider = .openAI, speechModel: String = "gpt-transcribe",
                 textProvider: VoiceProvider? = nil, textModel: String = "", instructions: String = "",
                 baseURL: String = "", pastes: Bool = true, copies: Bool = true, effort: Effort? = nil,
-                dictionary: [String] = [], smartFormatting: Bool = true, correctsEarly: Bool = true) {
+                dictionary: [String] = [], smartFormatting: Bool = true, correctsEarly: Bool = true, languages: [String] = []) {
         self.speechProvider = speechProvider
         self.speechModel = speechModel
         self.textProvider = textProvider
@@ -179,6 +217,7 @@ public struct DictationPreset: Codable, Equatable, Sendable {
         self.dictionary = dictionary
         self.smartFormatting = smartFormatting
         self.correctsEarly = correctsEarly
+        self.languages = languages
     }
 
     private enum CodingKeys: String, CodingKey {

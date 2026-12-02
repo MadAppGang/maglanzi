@@ -176,7 +176,11 @@ final class AppModel: ObservableObject {
             onProgress: { monitor.receive($0) },
             onResult: { result in DispatchQueue.main.async { MainActor.assumeIsolated { history.add(result) } } },
             onStep: { id, step in DispatchQueue.main.async { MainActor.assumeIsolated { history.add(step, to: id) } } })
-        return { preset in VoiceDictation.start(fixes.apply(preset), observer: observer) }
+        return { preset in
+            let job = VoiceDictation.start(fixes.apply(preset), observer: observer)
+            monitor.track(job)
+            return job
+        }
     }
 
     init(demo: Bool, defaults: UserDefaults = .standard,

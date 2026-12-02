@@ -13,6 +13,7 @@ enum ElevenLabsBatch {
             fields.append(("no_verbatim", String(preset.smartFormatting)))
             fields += ElevenLabsTerms.usable(preset.dictionary).map { ("keyterms", $0) }
         }
+        if preset.languages.count == 1 { fields.append(("language_code", preset.languages[0])) }
         fields += extraFields
         var body = Data()
         for (name, value) in fields {

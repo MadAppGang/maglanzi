@@ -20,6 +20,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
     private var window: NSWindow?
     private let popover = NSPopover()
     private var overlay: DictationOverlay?
+    private var cancelKey: DictationCancelKey?
     private var meetingPrompt: MeetingPrompt?
     private var layerOverlay: LayerOverlay?
     private let layerSounds = LayerSounds()
@@ -49,6 +50,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         model.didChange = { [weak self] in self?.updateMenu() }
         updateMenu()
         overlay = DictationOverlay(monitor: model.monitor)
+        cancelKey = DictationCancelKey(monitor: model.monitor)
         if !model.demo {
             model.meetings.start(monitor: model.monitor)
             meetingPrompt = MeetingPrompt(center: model.meetings)

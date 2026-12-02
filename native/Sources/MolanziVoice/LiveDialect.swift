@@ -39,6 +39,7 @@ struct GeminiLive: LiveDialect {
     private let model: String
     private let smart: Bool
     private let terms: [String]
+    private let languages: [String]
     private(set) var text = ""
     private(set) var interim = ""
 
@@ -46,6 +47,7 @@ struct GeminiLive: LiveDialect {
         model = preset.speechModel
         smart = preset.smartFormatting
         terms = preset.dictionary
+        languages = preset.languages
     }
 
     func request(key: String, endpoint: String?) throws -> URLRequest {
@@ -60,6 +62,7 @@ struct GeminiLive: LiveDialect {
     var opening: [String] {
         var transcription: [String: Any] = ["mode": smart ? "SMART" : "VERBATIM"]
         if !terms.isEmpty { transcription["customVocabulary"] = terms }
+        if !languages.isEmpty { transcription["languageCodes"] = languages }
         return [LiveDialects.json(["setup": [
             "model": "models/" + model,
             "generationConfig": ["responseModalities": ["TEXT"]],
@@ -101,11 +104,13 @@ struct ElevenLabsLive: LiveDialect {
     private let terms: [String]
     private var segments: [String] = []
     private(set) var interim = ""
+    private let language: String?
     private static let afterCommit: Set<String> = ["commit_throttled", "insufficient_audio_activity"]
 
     init(_ preset: DictationPreset) {
         model = preset.speechModel
         smart = preset.smartFormatting
+        language = preset.languages.count == 1 ? preset.languages[0] : nil
         var length = 0
         terms = Array(ElevenLabsTerms.usable(preset.dictionary).prefix(50).prefix { length += $0.count; return length <= 1_000 })
     }
@@ -120,6 +125,7 @@ struct ElevenLabsLive: LiveDialect {
                             URLQueryItem(name: "commit_strategy", value: "manual"),
                             URLQueryItem(name: "no_verbatim", value: String(smart))]
             + terms.map { URLQueryItem(name: "keyterms", value: $0) }
+            + (language.map { [URLQueryItem(name: "language_code", value: $0)] } ?? [])
         // A plus sign in a query means a space.
         parts.percentEncodedQuery = parts.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
         guard let url = parts.url else { throw VoiceError.unsupportedProvider }
