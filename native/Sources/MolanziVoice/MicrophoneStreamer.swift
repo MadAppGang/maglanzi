@@ -1,10 +1,19 @@
+import AudioToolbox
 import AVFoundation
 import Foundation
+import MolanziCore
 
 /// Delivers 16 kHz mono PCM while recording and keeps the whole recording in memory.
+/// Records from the chosen microphone, or from the system default input when none is chosen or it is not connected.
 final class MicrophoneStreamer: VoiceRecording, @unchecked Sendable {
     var onAudio: ((Data) -> Void)?
-    var source: String? { AVCaptureDevice.default(for: .audio)?.localizedName }
+    var onNote: ((String) -> Void)?
+    var source: String? {
+        selection.device?.name ?? AudioInputDevices.systemDefault()?.name ?? AVCaptureDevice.default(for: .audio)?.localizedName
+    }
+    private let microphone: SavedMicrophone?
+    private var selection: MicrophoneSelection
+    private var reportedNote: String?
     private static let maximumBytes = 300 * 32_000
     private let engine = AVAudioEngine()
     private let lock = NSLock()
@@ -14,6 +23,11 @@ final class MicrophoneStreamer: VoiceRecording, @unchecked Sendable {
     private var fresh = false
     private var observer: NSObjectProtocol?
     private var running = false
+
+    init(microphone: SavedMicrophone? = nil) {
+        self.microphone = microphone
+        selection = MicrophoneSelection(microphone, among: microphone == nil ? [] : AudioInputDevices.current())
+    }
 
     func start() throws {
         do { try startEngine() } catch { stopEngine(); throw VoiceError.recordingFailed }
@@ -43,6 +57,7 @@ final class MicrophoneStreamer: VoiceRecording, @unchecked Sendable {
     }
 
     private func startEngine() throws {
+        try selectDevice()
         let format = engine.inputNode.outputFormat(forBus: 0)
         // A tap with an empty format raises an exception when there is no microphone.
         guard format.sampleRate > 0, format.channelCount > 0,
@@ -54,6 +69,25 @@ final class MicrophoneStreamer: VoiceRecording, @unchecked Sendable {
         }
         engine.prepare()
         try engine.start()
+    }
+
+    /// Points the input at the chosen microphone before its format is read.
+    /// Without a choice the engine follows the system default input on its own.
+    private func selectDevice() throws {
+        guard let microphone else { return }
+        selection = MicrophoneSelection(microphone, among: AudioInputDevices.current())
+        if let note = selection.note, note != reportedNote {
+            reportedNote = note
+            onNote?(note)
+        }
+        // A device set earlier stays selected after it disappears, so the fallback is set explicitly.
+        guard let device = selection.device ?? AudioInputDevices.systemDefault(), let unit = engine.inputNode.audioUnit else {
+            throw VoiceError.recordingFailed
+        }
+        var id = device.id
+        let status = AudioUnitSetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0,
+                                          &id, UInt32(MemoryLayout<AudioDeviceID>.size))
+        guard status == noErr else { throw VoiceError.recordingFailed }
     }
 
     /// Buffers are longer than the interval between readings; a gap repeats the last one.

@@ -13,6 +13,7 @@ struct DictationEditor: View {
     @ObservedObject var model: AppModel
     @Binding var preset: DictationPreset
     @StateObject private var tester = DictationTester()
+    @StateObject private var microphones = MicrophoneList()
     @State private var keyText: [String: String] = [:]
     @State private var savedKeys: Set<String> = []
     @State private var keyVersion = 0
@@ -37,6 +38,8 @@ struct DictationEditor: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
+            microphone
+            Divider()
             speech
             Divider()
             dictionary
@@ -53,6 +56,7 @@ struct DictationEditor: View {
             terms = preset.dictionary.joined(separator: "\n")
             refreshKeys()
             model.localModels.refresh()
+            microphones.start()
         }
         .onDisappear { tester.cancel() }
         .onChange(of: preset.baseURL) { _, _ in refreshKeys() }
@@ -82,6 +86,30 @@ struct DictationEditor: View {
 
     private func caption(_ text: String) -> some View {
         Text(text).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+    }
+
+    // MARK: Microphone
+
+    private var microphoneOptions: [MicrophoneOption] {
+        MicrophoneOption.list(saved: preset.microphone, devices: microphones.devices)
+    }
+
+    /// Picked by UID, so a device whose name changed still shows as selected.
+    private var microphoneChoice: Binding<String> {
+        Binding(get: { preset.microphone?.uid ?? "" },
+                set: { uid in preset.microphone = microphoneOptions.first { $0.id == uid }?.microphone })
+    }
+
+    private var microphone: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Microphone").font(.subheadline.bold())
+            Picker("Microphone", selection: microphoneChoice) {
+                ForEach(microphoneOptions) { Text($0.title).tag($0.id) }
+            }.frame(width: 320, alignment: .leading)
+            if let saved = preset.microphone, !microphones.devices.contains(where: { $0.uid == saved.uid }) {
+                caption(saved.name + " is not connected. Until it is, this dictation records from the system default input.")
+            }
+        }
     }
 
     // MARK: Speech
@@ -513,4 +541,20 @@ private struct VoiceModelPicker: View {
         }
         loading = false
     }
+}
+
+/// The connected audio inputs, kept current while devices are added or removed.
+@MainActor final class MicrophoneList: ObservableObject {
+    @Published private(set) var devices: [AudioInputDevice] = []
+    private var observation: AnyObject?
+
+    func start() {
+        refresh()
+        guard observation == nil else { return }
+        observation = AudioInputDevices.observe { [weak self] in
+            MainActor.assumeIsolated { self?.refresh() }
+        }
+    }
+
+    func refresh() { devices = AudioInputDevices.current() }
 }

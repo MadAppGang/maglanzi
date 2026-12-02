@@ -11,6 +11,8 @@ protocol VoiceRecording: AnyObject {
     var onAudio: ((Data) -> Void)? { get set }
     /// The microphone in use, when known.
     var source: String? { get }
+    /// Called when the recording cannot use the chosen microphone.
+    var onNote: ((String) -> Void)? { get set }
     /// The peak in decibels since the last call; nil when the recorder does not measure.
     func level() -> Float?
 }
@@ -18,6 +20,7 @@ protocol VoiceRecording: AnyObject {
 extension VoiceRecording {
     var onAudio: ((Data) -> Void)? { get { nil } set {} }
     var source: String? { nil }
+    var onNote: ((String) -> Void)? { get { nil } set {} }
     func level() -> Float? { nil }
 }
 
@@ -164,6 +167,7 @@ final class VoiceDictationJob: VoiceJob, @unchecked Sendable {
         guard authorized else { stopEarly(VoiceError.microphoneDenied); return }
         trace.add(.recording, [preset.speechModel, recorder.source.map { "microphone: " + $0 }].compactMap { $0 }.joined(separator: " · "))
         trace.update { [recorder] in $0.microphone = recorder.source }
+        recorder.onNote = { [trace] note in trace.add(.microphone, note) }
         observer.onProgress(trace.progress)
         do {
             if let live {
@@ -417,7 +421,8 @@ public enum VoiceDictation {
             }
         }
         if preset.textProvider == .local { LocalCleanup.prepare(preset.textModel) }
-        let recorder: VoiceRecording = live == nil ? MicrophoneRecorder() : MicrophoneStreamer()
+        // Only the engine can record from a chosen microphone; the file recorder always uses the system default.
+        let recorder: VoiceRecording = live == nil && preset.microphone == nil ? MicrophoneRecorder() : MicrophoneStreamer(microphone: preset.microphone)
         let job = VoiceDictationJob(preset: preset, backend: backend, recorder: recorder, live: live, observer: observer)
         AVCaptureDevice.requestAccess(for: .audio) { granted in
             DispatchQueue.main.async { job.begin(authorized: granted) }

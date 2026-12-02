@@ -70,7 +70,7 @@ extension TraceSpan.Lane {
     }
     var kinds: Set<DictationStep.Kind> {
         switch self {
-        case .audio: return [.recording, .released]
+        case .audio: return [.recording, .microphone, .released]
         case .speech: return [.connected, .sentAudio, .transcript, .fallback, .hearing]
         case .text: return [.sentInstructions, .sentText, .corrected, .usage, .correcting, .draft]
         case .delivery: return [.delivered]

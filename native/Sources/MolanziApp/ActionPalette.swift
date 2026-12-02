@@ -399,7 +399,7 @@ struct ActionPalette: View {
             } else {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 128, maximum: 172), spacing: 12)], spacing: 12) {
                     ForEach(items) { item in
-                        libraryKeycap(item, kind: kind)
+                        libraryKeycap(item, kind: kind, canAdd: model.canEdit && items.count < NamedHostAction.slotCount)
                     }
                 }
             }
@@ -416,7 +416,7 @@ struct ActionPalette: View {
         }
     }
 
-    private func libraryKeycap(_ item: NamedHostAction, kind: LibraryActionKind) -> some View {
+    private func libraryKeycap(_ item: NamedHostAction, kind: LibraryActionKind, canAdd: Bool) -> some View {
         let selected = model.selectedStageAction == .library(item.id)
         let shortName = kind.prefix + String(item.slot)
         return VStack(spacing: 6) {
@@ -433,10 +433,23 @@ struct ActionPalette: View {
                 .help(model.actionLabel(item.action))
             HStack(spacing: 0) {
                 Spacer(minLength: 0)
+                if kind == .dictation {
+                    Button { model.duplicateLibraryAction(item.id) } label: { Image(systemName: "plus.square.on.square") }
+                        .buttonStyle(MolanziButtonStyle(.subtle))
+                        .disabled(!canAdd)
+                        .accessibilityLabel(model.lf("Duplicate %@", model.libraryItemLabel(item)))
+                        .help(model.l("Duplicate"))
+                }
                 Button { editor = EditTarget(item: item, kind: kind) } label: { Image(systemName: "pencil") }
                     .buttonStyle(MolanziButtonStyle(.subtle))
                     .accessibilityLabel(model.lf("Edit %@", model.libraryItemLabel(item)))
                     .help(model.lf("%d assignments", model.usageCount(item.id)))
+            }
+        }
+        .contextMenu {
+            Button(model.l("Edit")) { editor = EditTarget(item: item, kind: kind) }
+            if kind == .dictation {
+                Button(model.l("Duplicate")) { model.duplicateLibraryAction(item.id) }.disabled(!canAdd)
             }
         }
     }

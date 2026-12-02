@@ -824,9 +824,8 @@ final class AppModel: ObservableObject {
         let slot: Int
         if let previous, previous.kind == kind { slot = previous.slot }
         else {
-            let occupied = Set(map.actionLibrary.filter { $0.kind == kind && $0.id != id }.map(\.slot))
-            guard let available = (0..<16).first(where: { !occupied.contains($0) }) else {
-                notice = "Each action type supports 16 slots (0–15)."; return nil
+            guard let available = map.actionLibrary.freeSlot(kind: kind, ignoring: id) else {
+                notice = Self.fullLibraryNotice; return nil
             }
             slot = available
         }
@@ -838,6 +837,21 @@ final class AppModel: ObservableObject {
         catch { notice = error.localizedDescription; return nil }
         updateDraft(map)
         return item.id
+    }
+    static let fullLibraryNotice = "Each action type supports 16 slots (0–15)."
+    /// Saves a copy next to the original; assignments keep pointing at the original.
+    @discardableResult
+    func duplicateLibraryAction(_ id: UUID) -> UUID? {
+        guard canEdit, var map = keymap else { return nil }
+        guard map.actionLibrary.contains(where: { $0.id == id }) else {
+            notice = "The referenced action was not found. Select another action."; return nil
+        }
+        guard let result = map.actionLibrary.duplicating(id) else { notice = Self.fullLibraryNotice; return nil }
+        map.actionLibrary = result.library
+        do { try map.validate() }
+        catch { notice = error.localizedDescription; return nil }
+        updateDraft(map)
+        return result.copy.id
     }
     @discardableResult
     func removeLibraryAction(_ id: UUID) -> Bool {

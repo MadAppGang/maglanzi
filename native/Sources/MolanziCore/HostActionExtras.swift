@@ -169,6 +169,18 @@ public enum SpokenLanguages {
     }
 }
 
+/// An audio input device remembered by its Core Audio UID, which stays the same across reconnects.
+/// The name is the one last seen, shown while the device is unplugged.
+public struct SavedMicrophone: Codable, Equatable, Hashable, Sendable {
+    public var uid: String
+    public var name: String
+
+    public init(uid: String, name: String) {
+        self.uid = uid
+        self.name = name
+    }
+}
+
 /// All dictation settings. API keys live in the Keychain and never in the profile.
 public struct DictationPreset: Codable, Equatable, Sendable {
     public static let maximumInstructions = 32_000
@@ -197,6 +209,8 @@ public struct DictationPreset: Codable, Equatable, Sendable {
     public var correctsEarly: Bool
     /// ISO 639-1 code of the language the text model translates the result into; nil keeps the spoken language.
     public var translateTo: String?
+    /// The microphone to record from; nil follows the system default input.
+    public var microphone: SavedMicrophone?
     /// ISO 639-1 codes of the languages spoken, from Settings; empty lets the provider detect any language.
     /// Set when a dictation starts; not part of the saved preset.
     public var languages: [String] = []
@@ -207,7 +221,7 @@ public struct DictationPreset: Codable, Equatable, Sendable {
                 textProvider: VoiceProvider? = nil, textModel: String = "", instructions: String = "",
                 baseURL: String = "", pastes: Bool = true, copies: Bool = true, effort: Effort? = nil,
                 dictionary: [String] = [], smartFormatting: Bool = true, correctsEarly: Bool = true, languages: [String] = [],
-                translateTo: String? = nil) {
+                translateTo: String? = nil, microphone: SavedMicrophone? = nil) {
         self.speechProvider = speechProvider
         self.speechModel = speechModel
         self.textProvider = textProvider
@@ -222,11 +236,12 @@ public struct DictationPreset: Codable, Equatable, Sendable {
         self.correctsEarly = correctsEarly
         self.languages = languages
         self.translateTo = translateTo
+        self.microphone = microphone
     }
 
     private enum CodingKeys: String, CodingKey {
         case speechProvider, speechModel, textProvider, textModel, instructions, baseURL
-        case pastes, copies, effort, dictionary, smartFormatting, correctsEarly, translateTo, output
+        case pastes, copies, effort, dictionary, smartFormatting, correctsEarly, translateTo, microphone, output
     }
 
     public init(from decoder: Decoder) throws {
@@ -246,6 +261,7 @@ public struct DictationPreset: Codable, Equatable, Sendable {
         smartFormatting = try values.decodeIfPresent(Bool.self, forKey: .smartFormatting) ?? true
         correctsEarly = try values.decodeIfPresent(Bool.self, forKey: .correctsEarly) ?? true
         translateTo = try values.decodeIfPresent(String.self, forKey: .translateTo)
+        microphone = try values.decodeIfPresent(SavedMicrophone.self, forKey: .microphone)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -263,6 +279,7 @@ public struct DictationPreset: Codable, Equatable, Sendable {
         try values.encode(smartFormatting, forKey: .smartFormatting)
         try values.encode(correctsEarly, forKey: .correctsEarly)
         try values.encodeIfPresent(translateTo, forKey: .translateTo)
+        try values.encodeIfPresent(microphone, forKey: .microphone)
     }
 
     /// One term per line or comma-separated; blanks and repeats are dropped.
@@ -290,7 +307,7 @@ public struct DictationPreset: Codable, Equatable, Sendable {
         }
         if instructions.count > Self.maximumInstructions { result.append(.instructionsTooLong(instructions.count)) }
         if !pastes && !copies { result.append(.noOutput) }
-        if ([speechModel, textModel, instructions, baseURL] + dictionary).contains(where: { $0.utf8.contains(0) }) {
+        if ([speechModel, textModel, instructions, baseURL] + dictionary + [microphone?.uid, microphone?.name].compactMap { $0 }).contains(where: { $0.utf8.contains(0) }) {
             result.append(.unsupportedCharacter)
         }
         return result

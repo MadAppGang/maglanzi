@@ -139,8 +139,8 @@ public struct NamedHostAction: Codable, Equatable, Identifiable, Sendable {
 
     public func validate() throws {
         guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              name.count <= 80, !name.contains("\0") else { throw HostActionError.invalidLibraryName }
-        guard (0..<16).contains(slot) else { throw HostActionError.invalidLibrarySlot }
+              name.count <= Self.maximumNameLength, !name.contains("\0") else { throw HostActionError.invalidLibraryName }
+        guard (0..<Self.slotCount).contains(slot) else { throw HostActionError.invalidLibrarySlot }
         switch action {
         case .application, .macro, .script, .shortcut, .combo, .dictation: try action.validate()
         case .keyboard, .library, .momentaryLayer: throw HostActionError.invalidLibraryAction

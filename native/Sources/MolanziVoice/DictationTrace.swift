@@ -7,6 +7,8 @@ public struct DictationStep: Codable, Equatable, Identifiable, Sendable {
         case sentInstructions, sentText, correcting, corrected, usage, failed, delivered
         /// An early correction of the words heard so far.
         case draft
+        /// The chosen microphone was not connected and the system default input was used.
+        case microphone
     }
     public var id = UUID()
     /// Seconds since recording was requested.

@@ -87,7 +87,7 @@ struct DictationStages: View {
             }
             .padding(10).background(Palette.raised.opacity(0.4), in: RoundedRectangle(cornerRadius: 8))
             TraceGrowth(steps: steps)
-            ForEach(steps.filter { $0.kind == .failed || $0.kind == .fallback }) { step in stage(step) }
+            ForEach(steps.filter { $0.kind == .failed || $0.kind == .fallback || $0.kind == .microphone }) { step in stage(step) }
             DisclosureGroup("Full log") {
                 VStack(alignment: .leading, spacing: 10) {
                     ForEach(visible) { step in stage(step) }
@@ -185,6 +185,7 @@ extension DictationStep {
         case .sentAudio: return "Speech request"
         case .transcript: return "Transcript"
         case .fallback: return "Live transcription failed, used the finished recording"
+        case .microphone: return "Chosen microphone not connected, used the system default"
         case .sentInstructions: return "Instructions sent to the text model"
         case .sentText: return "Text sent to the text model"
         case .correcting: return "Correction so far"
