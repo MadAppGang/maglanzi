@@ -41,7 +41,9 @@ enum WordChange: Equatable {
         let written = new.split(whereSeparator: \.isWhitespace).count
         guard before.count <= limit, written <= limit else { return (between(old, new, loose: true), []) }
         var best: (cost: Int, count: Int, changes: [WordChange]) = (.max, 0, [])
-        for count in max(0, written - 10)...min(before.count, written + 15) {
+        // The correction can be longer than the transcript, so the range is clamped from both ends.
+        let longest = min(before.count, written + 15)
+        for count in min(max(0, written - 10), longest)...longest {
             let changes = between(before.prefix(count).joined(separator: " "), new, loose: true)
             // A replaced word costs one, as a dropped or an added word does.
             let removed = changes.filter { if case .removed = $0 { return true } else { return false } }.count

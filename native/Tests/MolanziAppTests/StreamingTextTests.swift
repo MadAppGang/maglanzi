@@ -61,6 +61,9 @@ final class StreamingTextTests: XCTestCase {
         let open = WordChange.partial("one two three ten eleven um so yeah", "One, two, three, 10")
         XCTAssertEqual(open.changes, [.same("One,"), .same("two,"), .same("three,"), .removed("ten"), .added("10")])
         XCTAssertEqual(open.pending, ["eleven", "um", "so", "yeah"])
+        // A correction far longer than the transcript, or an empty transcript, is compared with all of it.
+        XCTAssertEqual(WordChange.partial("hi", (1...30).map(String.init).joined(separator: " ")).pending, [])
+        XCTAssertEqual(WordChange.partial("", "a b c d e f g h i j k l").pending, [])
         // Only case and punctuation changed: the word is kept, in its new form.
         XCTAssertEqual(WordChange.between("one two ten", "One, two, 10.", loose: true), [.same("One,"), .same("two,"), .removed("ten"), .added("10.")])
     }
