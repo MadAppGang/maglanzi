@@ -60,7 +60,9 @@ fi
 if [[ "$kind" == app ]]; then
     codesign --verify --deep --strict "$target"
     while IFS= read -r -d '' code; do
-        if ! codesign --display --verbose=2 "$code" 2>&1 | grep -q '^CodeDirectory.*[(,]runtime[,)]'; then
+        # Read the whole output first: grep -q stops early, and with pipefail codesign's broken pipe fails the check.
+        details="$(codesign --display --verbose=2 "$code" 2>&1)"
+        if ! grep -q '^CodeDirectory.*[(,]runtime[,)]' <<<"$details"; then
             echo "Hardened runtime is off for $code; build the release with a Developer ID identity." >&2
             exit 1
         fi
