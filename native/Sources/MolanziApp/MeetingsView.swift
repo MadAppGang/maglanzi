@@ -566,22 +566,14 @@ private struct MeetingAppsSettings: View {
             }
             Text("An offer appears when one of these apps starts using the microphone.").font(.caption).foregroundStyle(.secondary)
             Group {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 190), alignment: .leading)], alignment: .leading, spacing: 6) {
-                    ForEach(rows) { app in
-                        Toggle(isOn: Binding(get: { listens(app) }, set: { detector.setListening(app, $0) })) {
-                            MeetingAppLabel(app: app)
-                        }
-                        .toggleStyle(.checkbox)
-                    }
-                }
+                appGrid(rows)
                 if !recent.isEmpty {
-                    Text("Recently used the microphone").font(.callout.weight(.semibold)).padding(.top, 4)
-                    ForEach(recent) { app in
-                        HStack(spacing: 8) {
-                            MeetingAppLabel(app: app)
-                            Button("Listen") { detector.setListening(app, true) }.buttonStyle(MolanziButtonStyle(.subtle))
-                        }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Recently used the microphone").font(.callout.weight(.semibold))
+                        Text("Tick an app to offer transcription when it uses the microphone.").font(.caption).foregroundStyle(.secondary)
                     }
+                    .padding(.top, 4)
+                    appGrid(recent)
                 }
                 Button("Add app…") { addApp() }.buttonStyle(MolanziButtonStyle())
             }
@@ -590,6 +582,18 @@ private struct MeetingAppsSettings: View {
     }
 
     private func listens(_ app: MeetingApp) -> Bool { detector.listenedApps.contains { $0.id == app.id } }
+
+    /// Apps as checkboxes in columns; a ticked one is listened to.
+    private func appGrid(_ apps: [MeetingApp]) -> some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 190), alignment: .leading)], alignment: .leading, spacing: 6) {
+            ForEach(apps) { app in
+                Toggle(isOn: Binding(get: { listens(app) }, set: { detector.setListening(app, $0) })) {
+                    MeetingAppLabel(app: app)
+                }
+                .toggleStyle(.checkbox)
+            }
+        }
+    }
 
     private func addApp() {
         let panel = NSOpenPanel()
@@ -649,53 +653,92 @@ private struct MeetingCalendarSettings: View {
     }
 
     @ViewBuilder private var content: some View {
-        switch calendars.access {
-        case .notDetermined:
-            HStack(spacing: 8) {
-                Button("Use my calendars") { Task { await calendars.requestAccess() } }.buttonStyle(MolanziButtonStyle(.primary))
-                addAccount
-            }
-        case .denied:
-            HStack(spacing: 8) {
-                Text("Molanzi may not read your calendars.").font(.caption).foregroundStyle(.orange)
-                Button("Open Privacy settings") {
-                    NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars")!)
-                }.buttonStyle(MolanziButtonStyle())
-            }
-        case .granted:
-            if calendars.accounts.isEmpty {
-                Text("No calendars on this Mac yet.").font(.caption).foregroundStyle(.secondary)
-            }
-            let all = Set(calendars.accounts.flatMap(\.calendars).map(\.id))
-            ForEach(calendars.accounts) { account in
-                VStack(alignment: .leading, spacing: 4) {
-                    Label(account.name.isEmpty ? "On this Mac" : account.name, systemImage: "person.crop.circle")
-                        .font(.callout.weight(.semibold))
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 190), alignment: .leading)], alignment: .leading, spacing: 4) {
-                        ForEach(account.calendars) { calendar in
-                            Toggle(calendar.title, isOn: Binding(
-                                get: { calendars.chosen?.contains(calendar.id) ?? true },
-                                set: { calendars.chosen = MeetingCenter.choosing(calendar.id, on: $0, chosen: calendars.chosen, all: all) }))
-                                .toggleStyle(.checkbox)
-                        }
-                    }
-                    .padding(.leading, 22)
+        let all = Set(calendars.accounts.flatMap(\.calendars).map(\.id))
+        let mac = calendars.accounts.filter { !isGoogle($0) }
+        let google = calendars.accounts.filter(isGoogle)
+        VStack(alignment: .leading, spacing: 8) {
+            sourceHeader("Mac calendars", systemImage: "laptopcomputer") {
+                if calendars.useMac, calendars.access == .granted {
+                    smallButton("Remove") { calendars.useMac = false }
                 }
             }
-            HStack(spacing: 8) {
-                addAccount
-                Button("Refresh") { Task { await calendars.refresh() } }.buttonStyle(MolanziButtonStyle(.subtle))
+            if !calendars.useMac || calendars.access == .notDetermined {
+                HStack(spacing: 8) {
+                    Button("Use my Mac calendars") { Task { await calendars.requestAccess() } }.buttonStyle(MolanziButtonStyle())
+                    Text("Calendars from System Settings > Internet Accounts.").font(.caption).foregroundStyle(.secondary)
+                }
+                .padding(.leading, 22)
+            } else if calendars.access == .denied {
+                HStack(spacing: 8) {
+                    Text("Molanzi may not read your Mac calendars.").font(.caption).foregroundStyle(.orange)
+                    Button("Open Privacy settings") {
+                        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars")!)
+                    }.buttonStyle(MolanziButtonStyle())
+                }
+                .padding(.leading, 22)
+            } else if mac.isEmpty {
+                Text("No calendars on this Mac yet.").font(.caption).foregroundStyle(.secondary).padding(.leading, 22)
+            } else {
+                ForEach(mac) { account in accountGroup(account, all: all, indent: 22) }
             }
+        }
+        Divider().padding(.vertical, 2)
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(google) { account in
+                sourceHeader(account.name, systemImage: "globe") { googleControls(account.name) }
+                accountGroup(account, all: all, indent: 22, titled: false)
+            }
+            HStack(spacing: 8) {
+                Button(calendars.signingIn ? "Waiting for Google…" : "Connect Google account…") {
+                    Task { await calendars.signInToGoogle() }
+                }
+                .buttonStyle(MolanziButtonStyle())
+                .disabled(calendars.signingIn || calendars.google == nil)
+                Button("Refresh") { Task { await calendars.refresh() } }.buttonStyle(MolanziButtonStyle(.subtle))
+                Text("Google opens in your browser. Molanzi only reads events.").font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .task { await calendars.refresh() }
+    }
+
+    private func sourceHeader<Trailing: View>(_ title: String, systemImage: String, @ViewBuilder trailing: () -> Trailing) -> some View {
+        HStack(spacing: 8) {
+            Label(title, systemImage: systemImage).font(.callout.weight(.semibold))
+            trailing()
         }
     }
 
-    private var addAccount: some View {
-        HStack(spacing: 8) {
-            Button("Add Google account…") {
-                NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Internet-Accounts-Settings.extension")!)
+    /// One account's calendars as checkboxes; Mac accounts get their own name as a subheading.
+    private func accountGroup(_ account: CalendarAccount, all: Set<String>, indent: CGFloat, titled: Bool = true) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if titled {
+                Text(account.name.isEmpty ? "On this Mac" : account.name).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
             }
-            .buttonStyle(MolanziButtonStyle())
-            Text("Google calendars added in Internet Accounts appear here.").font(.caption).foregroundStyle(.secondary)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 190), alignment: .leading)], alignment: .leading, spacing: 4) {
+                ForEach(account.calendars) { calendar in
+                    Toggle(calendar.title, isOn: Binding(
+                        get: { calendars.chosen?.contains(calendar.id) ?? true },
+                        set: { calendars.chosen = MeetingCenter.choosing(calendar.id, on: $0, chosen: calendars.chosen, all: all) }))
+                        .toggleStyle(.checkbox)
+                }
+            }
         }
+        .padding(.leading, indent)
+    }
+
+    /// A text-sized button that keeps a header row as tall as its title.
+    private func smallButton(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(title, action: action).buttonStyle(.plain).font(.caption.weight(.medium)).foregroundStyle(Palette.accent)
+    }
+
+    private func isGoogle(_ account: CalendarAccount) -> Bool { account.id.hasPrefix(GoogleCalendarSource.idPrefix) }
+
+    @ViewBuilder private func googleControls(_ email: String) -> some View {
+        Text("Google").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+        if calendars.googleExpired.contains(email) {
+            Text("Signed out").font(.caption).foregroundStyle(.orange)
+            smallButton("Sign in again") { Task { await calendars.signInToGoogle(email) } }.disabled(calendars.signingIn)
+        }
+        smallButton("Remove") { Task { await calendars.removeGoogle(email) } }
     }
 }

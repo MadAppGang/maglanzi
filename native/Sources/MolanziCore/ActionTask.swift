@@ -68,23 +68,30 @@ public protocol DictationJob: AnyObject, Sendable {
     func cancel()
     /// Called once the text reached the clipboard or the application.
     func delivered(_ note: String)
+    /// Called when the paste keys were sent, with where the text went.
+    func pasted(_ paste: DictationPaste)
 }
 
 public extension DictationJob {
     var warning: String? { nil }
     func delivered(_ note: String) {}
+    func pasted(_ paste: DictationPaste) {}
 }
 
 public struct ActionEnvironment {
     public var startDictation: ((DictationPreset) -> DictationJob)?
+    /// Opens the correction of the last dictation; called on the device thread, answered through the request.
+    public var editLastDictation: ((DictationEditRequest) -> Void)?
     public var copyText: (String) -> Void
     /// Remembers the clipboard; the returned closure puts it back unless something newer was copied.
     public var stashClipboard: () -> (() -> Void)
     public var frontmostProcess: () -> pid_t?
     var commands: CommandLauncher
 
-    public init(startDictation: ((DictationPreset) -> DictationJob)? = nil) {
+    public init(startDictation: ((DictationPreset) -> DictationJob)? = nil,
+                editLastDictation: ((DictationEditRequest) -> Void)? = nil) {
         self.startDictation = startDictation
+        self.editLastDictation = editLastDictation
         copyText = { text in
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(text, forType: .string)
@@ -157,6 +164,7 @@ final class ActionTaskFactory {
             let tasks = combo.items.map(make)
             return combo.mode == .parallel ? ParallelTask(tasks) : SequenceTask(tasks)
         case .dictation(let preset): return DictationTask(preset: preset, owner: owner(), environment: environment)
+        case .editLastDictation: return DictationEditTask(owner: owner(), environment: environment)
         case .library: return FailedTask(HostActionError.missingLibraryAction)
         case .momentaryLayer: return FailedTask(HostKeymapError.invalidLayerAction)
         }
@@ -375,7 +383,6 @@ final class RepeatTask: ActionTask {
 }
 
 final class DictationTask: ActionTask {
-    private static let paste = [KeyEntry(code: 0xE3), KeyEntry(code: 0x19)]
     private let preset: DictationPreset
     private let owner: Int
     private let environment: ActionEnvironment
@@ -383,9 +390,8 @@ final class DictationTask: ActionTask {
     private var process: pid_t?
     private var stopped = false
     private var deadline: TimeInterval = 0
-    private var pasting: TapTask?
-    private var restore: (() -> Void)?
-    private var restoreAt: TimeInterval?
+    private var pasting: PasteTask?
+    private var pastedText = ""
     private var note = ""
     private var captureEnded = false
     /// The text was pasted, or copied when pasting is off.
@@ -397,15 +403,13 @@ final class DictationTask: ActionTask {
     }
     func pump(_ context: ActionContext) -> ActionTaskState {
         if let pasting {
-            if restoreAt == nil {
-                let state = pasting.pump(context)
-                guard case .succeeded = state else { return state }
-                // The application reads the clipboard after the key event, not during it.
-                restoreAt = context.now + (restore == nil ? 0.15 : 0.6)
+            let state = pasting.pump(context)
+            if pasting.pressed && !reachedTarget {
                 reachedTarget = true
+                if let process { job?.pasted(DictationPaste.into(process, text: pastedText)) }
             }
-            guard let restoreAt, context.now < restoreAt else { restoreClipboard(); return delivered() }
-            return .running
+            guard case .succeeded = state else { return state }
+            return delivered()
         }
         guard let job else {
             guard let start = environment.startDictation else { return .failed(HostActionError.dictationUnavailable) }
@@ -434,20 +438,18 @@ final class DictationTask: ActionTask {
             // Another application came to the front meanwhile: keep the text in the clipboard
             // instead of typing it into the wrong window, even when copying is off.
             let canPaste = preset.pastes && process != nil && environment.frontmostProcess() == process
-            if canPaste && !preset.copies { restore = environment.stashClipboard() }
-            environment.copyText(text)
-            if !preset.pastes { reachedTarget = true }
             guard canPaste else {
+                environment.copyText(text)
+                if !preset.pastes { reachedTarget = true }
                 note = preset.pastes ? "Copied to the clipboard because another app came to the front" : "Copied to the clipboard"
                 return delivered()
             }
             note = preset.copies ? "Pasted and copied to the clipboard" : "Pasted"
-            let task = TapTask(owner: owner, entries: Self.paste)
-            pasting = task
-            return task.pump(context)
+            pastedText = text
+            pasting = PasteTask(text: text, restoresClipboard: !preset.copies, owner: owner, environment: environment)
+            return pump(context)
         }
     }
-    private func restoreClipboard() { restore?(); restore = nil }
     private func delivered() -> ActionTaskState {
         job?.delivered(note)
         if let warning = job?.warning { return .failed(HostActionError.dictationFailed(warning)) }
@@ -463,5 +465,44 @@ final class DictationTask: ActionTask {
         stopped = true
         if let job, job.state == .recording { finish(job, context) }
     }
-    func cancel(_ context: ActionContext) { job?.cancel(); pasting?.cancel(context); restoreClipboard() }
+    func cancel(_ context: ActionContext) { job?.cancel(); pasting?.cancel(context) }
+}
+
+/// Puts text on the clipboard and presses Command-V. When asked, the earlier clipboard comes back once the app has read it,
+/// unless something newer was copied meanwhile.
+final class PasteTask: ActionTask {
+    private static let keys = [KeyEntry(code: 0xE3), KeyEntry(code: 0x19)]
+    private let text: String
+    private let restoresClipboard: Bool
+    private let environment: ActionEnvironment
+    private let tap: TapTask
+    private var started = false
+    private var restore: (() -> Void)?
+    private var restoreAt: TimeInterval?
+    /// The paste keys were sent.
+    private(set) var pressed = false
+    init(text: String, restoresClipboard: Bool, owner: Int, environment: ActionEnvironment) {
+        self.text = text
+        self.restoresClipboard = restoresClipboard
+        self.environment = environment
+        tap = TapTask(owner: owner, entries: Self.keys)
+    }
+    func pump(_ context: ActionContext) -> ActionTaskState {
+        if !started {
+            started = true
+            if restoresClipboard { restore = environment.stashClipboard() }
+            environment.copyText(text)
+        }
+        if restoreAt == nil {
+            let state = tap.pump(context)
+            guard case .succeeded = state else { return state }
+            // The application reads the clipboard after the key event, not during it.
+            restoreAt = context.now + (restore == nil ? 0.15 : 0.6)
+            pressed = true
+        }
+        guard let restoreAt, context.now < restoreAt else { restoreClipboard(); return .succeeded }
+        return .running
+    }
+    private func restoreClipboard() { restore?(); restore = nil }
+    func cancel(_ context: ActionContext) { tap.cancel(context); restoreClipboard() }
 }

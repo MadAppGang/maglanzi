@@ -9,6 +9,8 @@ public struct KeyOption: Identifiable, Sendable {
 
 public enum KeyCatalog {
     public static let categories = ["Common", "Letters", "Numbers", "Function Keys", "Navigation", "Modifiers", "Symbols", "Keypad"]
+    /// Key sections in the order the key picker lists them, top to bottom in one scroll area.
+    public static let pickerSections = ["Common", "Navigation", "Modifiers", "Letters", "Numbers", "Symbols", "Function Keys", "Keypad"]
     public static let defaults: [UInt8] = [1, 0x28, 0x29, 0x46, 0x4F, 0x2A]
     public static let controlNames = ["Top Key", "Middle Key", "Bottom Key", "Knob Press", "Clockwise Rotation", "Counterclockwise Rotation"]
     public static let options: [KeyOption] = {

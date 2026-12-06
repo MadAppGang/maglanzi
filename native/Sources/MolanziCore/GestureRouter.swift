@@ -103,6 +103,42 @@ struct GestureRouter {
         return releases
     }
 
+    /// Cancels the work of one input source only; the other source keeps its holds, gestures and the layers it owns.
+    /// A layer waiting for its one action stays, because either source may take it.
+    mutating func cancel(where belongs: (Int) -> Bool, quarantine: Bool) -> [GestureTransition] {
+        let releases = playback.keys.filter(belongs).sorted().compactMap { index in
+            playback[index]?.down == true ? GestureTransition.end(index: index) : nil
+        }
+        let indices = Set(phases.keys).union(snapshots.keys).union(layerOwners.keys).union(layerPresses.keys)
+            .union(taken.keys).union(latest.keys).union(playback.keys).union(queues.keys).filter(belongs)
+        for index in indices {
+            finish(index)
+            layerOwners.removeValue(forKey: index)
+            layerPresses.removeValue(forKey: index)
+            taken.removeValue(forKey: index)
+            latest.removeValue(forKey: index)
+            playback.removeValue(forKey: index)
+            queues.removeValue(forKey: index)
+        }
+        let held = physicalDown.filter(belongs)
+        if quarantine { quarantined.formUnion(held) }
+        else {
+            physicalDown.subtract(held)
+            quarantined.subtract(quarantined.filter(belongs))
+        }
+        return releases
+    }
+
+    /// Another key joined a lone modifier, so it was a shortcut and not a gesture.
+    /// An undecided press or a pending double tap is dropped, and the coming release is ignored; a hold already under way goes on.
+    mutating func abort(index: Int) {
+        switch phases[index] {
+        case .pressing, .waiting: finish(index)
+        default: return
+        }
+        if physicalDown.contains(index) { quarantined.insert(index) }
+    }
+
     /// A posting failure cancels only this control's pending work; other controls keep ownership of their real holds.
     mutating func cancel(index: Int) {
         finish(index)
@@ -114,7 +150,7 @@ struct GestureRouter {
     }
 
     mutating func observeWhileSuspended(_ event: VendorKeyEvent) {
-        guard (0..<4).contains(event.index) else { return }
+        guard ControlSlot.isPressable(event.index) else { return }
         if event.pressed { physicalDown.insert(event.index); quarantined.insert(event.index) }
         else { physicalDown.remove(event.index); quarantined.remove(event.index) }
     }
@@ -131,8 +167,13 @@ struct GestureRouter {
                 finish(index)
                 transitions += trigger(index: index, action: control.effectivePress,
                                        behavior: control.pressBehavior, count: control.pressTapCount, hooks: control.pressHooks)
-            case .pressing(let start, _) where time >= start + configuration.longPressThreshold:
+            case .pressing(let start, let second) where time >= start + configuration.longPressThreshold:
                 guard let action = control.effectiveLongPress else {
+                    // A lone modifier held on its own is a hold of its press action, as a key without other gestures.
+                    if !second, configuration.isLoneModifierTrigger(index) {
+                        transitions += startPress(index: index, control: control, at: start)
+                        continue
+                    }
                     // Held past the threshold, a layer key with a double press holds its layer.
                     if case .momentaryLayer(let target) = control.effectivePress {
                         layerOwners[index] = target
@@ -207,8 +248,8 @@ struct GestureRouter {
         // Handle due actions first: a down exactly at the double-tap deadline belongs to the next gesture, regardless of callback order.
         var transitions = advance(to: now)
         let time = lastTime
-        guard let configuration, (0..<6).contains(event.index) else { return transitions }
-        if event.index >= 4 {
+        guard let configuration, ControlSlot.isRoutable(event.index) else { return transitions }
+        if ControlSlot.isKnobTurn(event.index) {
             if event.pressed, let control = pressedControl(index: event.index) {
                 transitions += trigger(index: event.index, action: control.effectivePress,
                                        behavior: control.pressBehavior, count: control.pressTapCount, hooks: control.pressHooks)
@@ -233,28 +274,16 @@ struct GestureRouter {
                 control = selected
                 snapshots[event.index] = selected
             }
-            if case .momentaryLayer(let target) = control.effectivePress, control.effectiveDoublePress == nil {
+            let deferred = configuration.isLoneModifierTrigger(event.index)
+            if !deferred, case .momentaryLayer(let target) = control.effectivePress, control.effectiveDoublePress == nil {
                 layerOwners[event.index] = target
                 layerPresses[event.index] = LayerPress(start: time)
                 phases[event.index] = control.effectiveLongPress == nil
                     ? .layer(target) : .pressing(start: time, second: false)
-            } else if control.effectiveDoublePress == nil && control.effectiveLongPress == nil {
-                if let plan = plan(action: control.effectivePress, behavior: control.pressBehavior,
-                                   count: control.pressTapCount, hooks: control.pressHooks,
-                                   followsRelease: !control.effectivePress.isDictation && control.pressBehavior != .repeatWhileHeld) {
-                    let session = beginSession(index: event.index, plan: plan)
-                    phases[event.index] = .session(session.id)
-                    transitions.append(session.transition)
-                } else if case .keyboard(let entries) = control.effectivePress, control.pressBehavior == .hold {
-                    let result = enqueue(index: event.index, entries: entries, count: 1, hold: true)
-                    phases[event.index] = result.id.map(Phase.holding) ?? .completed
-                    transitions += result.transitions
-                } else {
-                    phases[event.index] = .completed
-                    transitions += trigger(index: event.index, action: control.effectivePress,
-                                           behavior: control.pressBehavior, count: control.pressTapCount, hooks: control.pressHooks)
-                }
+            } else if !deferred && control.effectiveDoublePress == nil && control.effectiveLongPress == nil {
+                transitions += startPress(index: event.index, control: control, at: time)
             } else {
+                // A lone modifier waits: until it is released or held long enough, it may still turn into a shortcut.
                 let second: Bool
                 if case .waiting = phases[event.index] { second = true } else { second = false }
                 phases[event.index] = .pressing(start: time, second: second)
@@ -297,6 +326,31 @@ struct GestureRouter {
             }
         }
         return transitions
+    }
+
+    /// Starts the press action of a control that is held: a layer, a session, a held key or a single trigger.
+    private mutating func startPress(index: Int, control: ControlActionMap, at start: TimeInterval) -> [GestureTransition] {
+        if case .momentaryLayer(let target) = control.effectivePress {
+            layerOwners[index] = target
+            layerPresses[index] = LayerPress(start: start)
+            phases[index] = .layer(target)
+            return []
+        }
+        if let plan = plan(action: control.effectivePress, behavior: control.pressBehavior,
+                           count: control.pressTapCount, hooks: control.pressHooks,
+                           followsRelease: !control.effectivePress.isDictation && control.pressBehavior != .repeatWhileHeld) {
+            let session = beginSession(index: index, plan: plan)
+            phases[index] = .session(session.id)
+            return [session.transition]
+        }
+        if case .keyboard(let entries) = control.effectivePress, control.pressBehavior == .hold {
+            let result = enqueue(index: index, entries: entries, count: 1, hold: true)
+            phases[index] = result.id.map(Phase.holding) ?? .completed
+            return result.transitions
+        }
+        phases[index] = .completed
+        return trigger(index: index, action: control.effectivePress,
+                       behavior: control.pressBehavior, count: control.pressTapCount, hooks: control.pressHooks)
     }
 
     private mutating func trigger(index: Int, action: HostAction,
@@ -385,8 +439,9 @@ struct GestureRouter {
         if toggled.contains(index), let control = latest[index] { return control }
         latest[index] = selectedControl(index: index)
         for other in layerPresses.keys where other != index { layerPresses[other]?.used = true }
-        taken[index] = index < 4 ? latched : nil
-        if index < 4 { latched = nil; latchEnds = nil }
+        let pressable = ControlSlot.isPressable(index)
+        taken[index] = pressable ? latched : nil
+        if pressable { latched = nil; latchEnds = nil }
         else if latched != nil { latchEnds = lastTime + Self.knobLayerSeconds }
         return latest[index]
     }

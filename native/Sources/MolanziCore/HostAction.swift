@@ -38,11 +38,13 @@ public enum HostAction: Codable, Equatable, Sendable {
     case shortcut(ShortcutTarget)
     case combo(ActionCombo)
     case dictation(DictationPreset)
+    /// Opens the most recent dictation for correction; saving replaces the pasted text where that is safe.
+    case editLastDictation
 
     public func validate() throws {
         switch self {
         // The whole configuration validates references; a UUID has no further format to check.
-        case .library: break
+        case .library, .editLastDictation: break
         case .momentaryLayer(let layer):
             guard (1...3).contains(layer) else { throw HostKeymapError.invalidLayer }
         case .keyboard(let entries): try MacKeyEmitter.validate(entries: entries)
@@ -83,9 +85,9 @@ public enum HostActionError: LocalizedError, Equatable {
         case .invalidTimeout: return "The script timeout must be 1–300 seconds."
         case .invalidShortcut: return "Choose a valid shortcut."
         case .invalidComboCount: return "A combination must contain 1–16 actions."
-        case .invalidComboItem: return "A combination cannot contain another combination, dictation, or a layer switch."
+        case .invalidComboItem: return "A combination cannot contain another combination, a dictation action, or a layer switch."
         case .invalidDictation(let problem): return problem.message
-        case .invalidHook: return "Before and after actions do not support layer switches or dictation, and cannot be used on a layer-switch gesture."
+        case .invalidHook: return "Before and after actions do not support layer switches or dictation actions, and cannot be used on a layer-switch gesture."
         case .notApproved: return "This script or shortcut came from an imported profile and is not approved. Open it and save to approve it."
         case .commandFailed(let status): return "The command failed with exit code: " + String(status)
         case .commandLaunchFailed: return "Could not start the command."
@@ -133,17 +135,17 @@ public struct NamedHostAction: Codable, Equatable, Identifiable, Sendable {
         case .shortcut: return "shortcut"
         case .combo: return "combo"
         case .dictation: return "dictation"
-        case .keyboard, .library, .momentaryLayer: return "unsupported"
+        case .keyboard, .library, .momentaryLayer, .editLastDictation: return "unsupported"
         }
     }
 
     public func validate() throws {
         guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              name.count <= 80, !name.contains("\0") else { throw HostActionError.invalidLibraryName }
-        guard (0..<16).contains(slot) else { throw HostActionError.invalidLibrarySlot }
+              name.count <= Self.maximumNameLength, !name.contains("\0") else { throw HostActionError.invalidLibraryName }
+        guard (0..<Self.slotCount).contains(slot) else { throw HostActionError.invalidLibrarySlot }
         switch action {
         case .application, .macro, .script, .shortcut, .combo, .dictation: try action.validate()
-        case .keyboard, .library, .momentaryLayer: throw HostActionError.invalidLibraryAction
+        case .keyboard, .library, .momentaryLayer, .editLastDictation: throw HostActionError.invalidLibraryAction
         }
     }
 }

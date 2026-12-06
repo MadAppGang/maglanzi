@@ -11,6 +11,8 @@ protocol VoiceRecording: AnyObject {
     var onAudio: ((Data) -> Void)? { get set }
     /// The microphone in use, when known.
     var source: String? { get }
+    /// Called when the recording cannot use the chosen microphone.
+    var onNote: ((String) -> Void)? { get set }
     /// The peak in decibels since the last call; nil when the recorder does not measure.
     func level() -> Float?
 }
@@ -18,6 +20,7 @@ protocol VoiceRecording: AnyObject {
 extension VoiceRecording {
     var onAudio: ((Data) -> Void)? { get { nil } set {} }
     var source: String? { nil }
+    var onNote: ((String) -> Void)? { get { nil } set {} }
     func level() -> Float? { nil }
 }
 
@@ -127,6 +130,7 @@ final class VoiceDictationJob: VoiceJob, @unchecked Sendable {
     private let trace: TraceRecorder
     private let id: UUID
     private let early: EarlyCorrection?
+    private let screen: ScreenReading?
     private var recorded: Data?
 
     var state: DictationState { lock.lock(); defer { lock.unlock() }; return value }
@@ -135,7 +139,8 @@ final class VoiceDictationJob: VoiceJob, @unchecked Sendable {
     var warning: String? { result?.warning }
 
     init(id: UUID = UUID(), preset: DictationPreset, backend: VoiceBackend, recorder: VoiceRecording, live: LiveTranscribing? = nil, minimumBytes: Int = 16_000 * 2 / 4,
-         playsSounds: Bool = true, observer: DictationObserver = DictationObserver(), early: EarlyCorrection.Timing = .init()) {
+         playsSounds: Bool = true, observer: DictationObserver = DictationObserver(), early: EarlyCorrection.Timing = .init(),
+         screen: ScreenSource? = nil) {
         self.id = id
         self.preset = preset
         self.backend = backend
@@ -144,11 +149,15 @@ final class VoiceDictationJob: VoiceJob, @unchecked Sendable {
         self.minimumBytes = minimumBytes
         self.playsSounds = playsSounds
         self.observer = observer
-        trace = TraceRecorder(progress: DictationProgress(id: id, started: Date(), live: live != nil, speechModel: preset.speechModel,
-                                                          textModel: preset.textProvider == nil ? nil : preset.textModel),
-                              onProgress: observer.onProgress)
+        var progress = DictationProgress(id: id, started: Date(), live: live != nil, speechModel: preset.speechModel,
+                                         textModel: preset.textProvider == nil ? nil : preset.textModel)
+        if preset.textProvider != nil { progress.translation = preset.translateTo.map(SpokenLanguages.name) }
+        let reading = preset.usesScreenContext ? screen.map(ScreenReading.init) : nil
+        progress.screen = reading != nil
+        self.screen = reading
+        trace = TraceRecorder(progress: progress, onProgress: observer.onProgress)
         self.early = live != nil && preset.textProvider != nil && preset.correctsEarly
-            ? EarlyCorrection(preset: preset, backend: backend, trace: trace, timing: early) : nil
+            ? EarlyCorrection(preset: preset, backend: backend, trace: trace, timing: early, screen: reading) : nil
     }
 
     func begin(authorized: Bool) {
@@ -161,8 +170,11 @@ final class VoiceDictationJob: VoiceJob, @unchecked Sendable {
             return
         }
         guard authorized else { stopEarly(VoiceError.microphoneDenied); return }
+        // Read while the user speaks; recording never waits for it.
+        screen?.start(preset: preset, backend: backend, trace: trace)
         trace.add(.recording, [preset.speechModel, recorder.source.map { "microphone: " + $0 }].compactMap { $0 }.joined(separator: " · "))
         trace.update { [recorder] in $0.microphone = recorder.source }
+        recorder.onNote = { [trace] note in trace.add(.microphone, note) }
         observer.onProgress(trace.progress)
         do {
             if let live {
@@ -209,6 +221,7 @@ final class VoiceDictationJob: VoiceJob, @unchecked Sendable {
     }
 
     private func stopEarly(_ error: Error) {
+        screen?.cancel()
         let reason = error.localizedDescription
         set(.failed(reason))
         trace.add(.failed, ProviderMessage.details(error))
@@ -246,6 +259,7 @@ final class VoiceDictationJob: VoiceJob, @unchecked Sendable {
         lock.unlock()
         running?.cancel()
         early?.cancel()
+        screen?.cancel()
         live?.cancel()
         set(.failed("Cancelled"))
         trace.update { $0.phase = .cancelled }
@@ -257,6 +271,7 @@ final class VoiceDictationJob: VoiceJob, @unchecked Sendable {
         guard let audio, audio.count >= minimumBytes else {
             live?.cancel()
             early?.cancel()
+            screen?.cancel()
             let length = Double(max(0, (audio?.count ?? 0) - 44)) / 32_000
             let reason = String(format: "The recording was too short: %.2f s. At least %.2f s is needed, so nothing was sent.",
                                 length, Double(minimumBytes) / 32_000)
@@ -280,6 +295,7 @@ final class VoiceDictationJob: VoiceJob, @unchecked Sendable {
                                              speechSeconds: Date().timeIntervalSince(started), preset: preset)
                 if raw.isEmpty {
                     early?.cancel()
+                    screen?.cancel()
                     trace.update { $0.correction = "" }
                     let reason = String(format: "No speech was recognized by %@ in %.1f s of audio. ", preset.speechModel, seconds)
                         + Wave.level(audio, explained: true)
@@ -299,7 +315,10 @@ final class VoiceDictationJob: VoiceJob, @unchecked Sendable {
 
     private func correct(_ result: inout DictationResult) async {
         let started = Date()
-        if let draft = early?.take(result.raw) {
+        var preset = preset
+        let context = await screen?.value()
+        context?.apply(to: &preset)
+        if let draft = early?.take(result.raw, screen: context) {
             trace.update { $0.phase = .correcting }
             if let edited = try? await draft.task.value {
                 let text = edited.text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -337,6 +356,7 @@ final class VoiceDictationJob: VoiceJob, @unchecked Sendable {
 
     private func fail(_ error: Error, audioSeconds: Double) {
         early?.cancel()
+        screen?.cancel()
         let reason = ProviderMessage.describe(error)
         lock.lock()
         guard value == .processing else { lock.unlock(); return }
@@ -416,8 +436,10 @@ public enum VoiceDictation {
             }
         }
         if preset.textProvider == .local { LocalCleanup.prepare(preset.textModel) }
-        let recorder: VoiceRecording = live == nil ? MicrophoneRecorder() : MicrophoneStreamer()
-        let job = VoiceDictationJob(preset: preset, backend: backend, recorder: recorder, live: live, observer: observer)
+        // Only the engine can record from a chosen microphone; the file recorder always uses the system default.
+        let recorder: VoiceRecording = live == nil && preset.microphone == nil ? MicrophoneRecorder() : MicrophoneStreamer(microphone: preset.microphone)
+        let job = VoiceDictationJob(preset: preset, backend: backend, recorder: recorder, live: live, observer: observer,
+                                    screen: preset.usesScreenContext ? .system : nil)
         AVCaptureDevice.requestAccess(for: .audio) { granted in
             DispatchQueue.main.async { job.begin(authorized: granted) }
         }
