@@ -192,8 +192,8 @@ struct HistoryView: View {
 
     private func save(_ record: DictationRecord) {
         editing = nil
-        guard let previous = history.edit(record.id, text: edit) else { return }
-        learned = (record.id, Self.summary(fixes.learn(from: previous, to: edit)))
+        guard let lesson = history.correct(record.id, text: edit, fixes: fixes) else { return }
+        learned = (record.id, Self.summary(lesson))
     }
 
     static func summary(_ lesson: DictationFixes.Lesson) -> String {

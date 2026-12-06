@@ -23,6 +23,8 @@ final class DictationPresetCopyTests: XCTestCase {
         let old = #"{"speechProvider":"openAI","speechModel":"gpt-transcribe","textModel":"","instructions":"","baseURL":"","pastes":true,"copies":false}"#
         let preset = try JSONDecoder().decode(DictationPreset.self, from: Data(old.utf8))
         XCTAssertNil(preset.microphone)
+        XCTAssertEqual(preset.screenContext, .off)
+        XCTAssertNil(preset.visionModel)
         XCTAssertFalse(preset.copies)
         XCTAssertEqual(preset, DictationPreset(copies: false))
     }
@@ -30,6 +32,64 @@ final class DictationPresetCopyTests: XCTestCase {
     func testMicrophoneWithNulIsRejected() {
         let preset = DictationPreset(microphone: SavedMicrophone(uid: "a\0b", name: "Mic"))
         XCTAssertEqual(preset.problems, [.unsupportedCharacter])
+    }
+
+    func testScreenContextIsNotEncodedAtItsDefault() throws {
+        let preset = DictationPreset(textProvider: .openAI, textModel: "m")
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(preset)) as? [String: Any])
+        XCTAssertNil(object["screenContext"])
+        XCTAssertNil(object["visionModel"])
+        XCTAssertEqual(try JSONDecoder().decode(DictationPreset.self, from: JSONEncoder().encode(preset)).screenContext, .off)
+    }
+
+    func testScreenContextAndVisionModelRoundTrip() throws {
+        let preset = DictationPreset(textProvider: .openAI, textModel: "m", screenContext: .textAndImage,
+                                     visionModel: VisionModel(provider: .google, model: "gemini-x"))
+        let data = try JSONEncoder().encode(preset)
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertEqual(object["screenContext"] as? String, "textAndImage")
+        XCTAssertEqual(object["visionModel"] as? [String: String], ["provider": "google", "model": "gemini-x"])
+        XCTAssertEqual(try JSONDecoder().decode(DictationPreset.self, from: data), preset)
+    }
+
+    func testRecognizedScreenTextIsNeverSaved() throws {
+        var preset = DictationPreset(textProvider: .openAI, textModel: "m", screenContext: .text)
+        preset.screenText = "Dear Oksana"
+        preset.screenDescription = "A mail reply"
+        let json = String(decoding: try JSONEncoder().encode(preset), as: UTF8.self)
+        XCTAssertFalse(json.contains("Oksana"))
+        XCTAssertFalse(json.contains("mail reply"))
+    }
+
+    func testScreenContextNeedsTextCleanupAndAnImageModel() {
+        var preset = DictationPreset(screenContext: .textAndImage)
+        XCTAssertFalse(preset.usesScreenContext)
+        XCTAssertEqual(preset.problems, [])
+        preset.textProvider = .openAI
+        preset.textModel = "m"
+        XCTAssertTrue(preset.describesScreen)
+        XCTAssertEqual(preset.problems, [.visionModel])
+        preset.visionModel = VisionModel(provider: .custom, model: "m")
+        XCTAssertEqual(preset.problems, [.visionModel])
+        preset.visionModel = VisionModel(provider: .anthropic, model: "")
+        XCTAssertEqual(preset.problems, [.visionModel])
+        preset.visionModel = VisionModel(provider: .anthropic, model: "claude-x")
+        XCTAssertEqual(preset.problems, [])
+        preset.screenContext = .text
+        preset.visionModel = nil
+        XCTAssertTrue(preset.usesScreenContext)
+        XCTAssertFalse(preset.describesScreen)
+        XCTAssertEqual(preset.problems, [])
+    }
+
+    func testDuplicateKeepsScreenContext() throws {
+        let screen = DictationPreset(textProvider: .openAI, textModel: "m", screenContext: .textAndImage,
+                                     visionModel: VisionModel(provider: .openAI, model: "gpt-5"))
+        let library = [NamedHostAction(name: "Reply", slot: 0, action: .dictation(screen))]
+        let copy = try XCTUnwrap(library.duplicating(library[0].id)).copy
+        guard case .dictation(let preset) = copy.action else { return XCTFail("not a dictation") }
+        XCTAssertEqual(preset.screenContext, .textAndImage)
+        XCTAssertEqual(preset.visionModel, VisionModel(provider: .openAI, model: "gpt-5"))
     }
 
     private func library() -> [NamedHostAction] {

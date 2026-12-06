@@ -67,7 +67,7 @@ public struct ActionCombo: Codable, Equatable, Sendable {
         guard (1...16).contains(items.count) else { throw HostActionError.invalidComboCount }
         for item in items {
             switch item {
-            case .combo, .dictation, .momentaryLayer: throw HostActionError.invalidComboItem
+            case .combo, .dictation, .editLastDictation, .momentaryLayer: throw HostActionError.invalidComboItem
             case .library: break
             case .keyboard, .application, .macro, .script, .shortcut: try item.validate()
             }
@@ -100,12 +100,36 @@ public enum VoiceProvider: String, Codable, CaseIterable, Identifiable, Sendable
     /// Runs on this Mac without an account.
     public var usesKey: Bool { self != .local }
     public var supportsText: Bool { ![.deepgram, .elevenLabs].contains(self) }
+    /// Offers chat models that read images; on-device and custom servers are not known to.
+    public var supportsImages: Bool { [.openAI, .groq, .google, .mistral, .anthropic, .openRouter].contains(self) }
+}
+
+/// What a preset's text model learns about the window the user dictates into.
+public enum ScreenContext: String, Codable, CaseIterable, Identifiable, Sendable {
+    /// Nothing is captured.
+    case off
+    /// The window's text, recognized on this Mac.
+    case text
+    /// The window's text, and a short description of the window by an image model.
+    case textAndImage
+    public var id: Self { self }
+}
+
+/// A model, with its provider, that describes a screenshot.
+public struct VisionModel: Codable, Equatable, Sendable {
+    public var provider: VoiceProvider
+    public var model: String
+
+    public init(provider: VoiceProvider, model: String) {
+        self.provider = provider
+        self.model = model
+    }
 }
 
 /// What has to change before a dictation preset can be saved.
 public enum DictationProblem: Equatable, Sendable {
     case speechProvider, speechModel, textProvider, textModel, instructionsTooLong(Int), address
-    case tooManyTerms(Int), termTooLong(String), noOutput, unsupportedCharacter
+    case tooManyTerms(Int), termTooLong(String), noOutput, unsupportedCharacter, visionModel
 
     public var message: String {
         switch self {
@@ -120,6 +144,7 @@ public enum DictationProblem: Equatable, Sendable {
         case .termTooLong(let term): return "A dictionary term is longer than \(DictationPreset.maximumTermLength) characters: \(term.prefix(40))…"
         case .noOutput: return "Turn on paste, copy, or both."
         case .unsupportedCharacter: return "A dictation field contains an unsupported control character."
+        case .visionModel: return "Choose an image model for screen context, or set screen context to text only."
         }
     }
 }
@@ -211,17 +236,26 @@ public struct DictationPreset: Codable, Equatable, Sendable {
     public var translateTo: String?
     /// The microphone to record from; nil follows the system default input.
     public var microphone: SavedMicrophone?
+    /// Used only with text cleanup.
+    public var screenContext: ScreenContext
+    /// Describes the screenshot; used only with `ScreenContext.textAndImage`.
+    public var visionModel: VisionModel?
     /// ISO 639-1 codes of the languages spoken, from Settings; empty lets the provider detect any language.
     /// Set when a dictation starts; not part of the saved preset.
     public var languages: [String] = []
     /// Set when a dictation starts; not part of the saved preset.
     public var corrections: [DictationCorrection] = []
+    /// Text recognized in the window the user dictates into. Set during a dictation; not part of the saved preset.
+    public var screenText = ""
+    /// An image model's description of that window. Set during a dictation; not part of the saved preset.
+    public var screenDescription = ""
 
     public init(speechProvider: VoiceProvider = .openAI, speechModel: String = "gpt-transcribe",
                 textProvider: VoiceProvider? = nil, textModel: String = "", instructions: String = "",
                 baseURL: String = "", pastes: Bool = true, copies: Bool = true, effort: Effort? = nil,
                 dictionary: [String] = [], smartFormatting: Bool = true, correctsEarly: Bool = true, languages: [String] = [],
-                translateTo: String? = nil, microphone: SavedMicrophone? = nil) {
+                translateTo: String? = nil, microphone: SavedMicrophone? = nil, screenContext: ScreenContext = .off,
+                visionModel: VisionModel? = nil) {
         self.speechProvider = speechProvider
         self.speechModel = speechModel
         self.textProvider = textProvider
@@ -237,11 +271,14 @@ public struct DictationPreset: Codable, Equatable, Sendable {
         self.languages = languages
         self.translateTo = translateTo
         self.microphone = microphone
+        self.screenContext = screenContext
+        self.visionModel = visionModel
     }
 
     private enum CodingKeys: String, CodingKey {
         case speechProvider, speechModel, textProvider, textModel, instructions, baseURL
         case pastes, copies, effort, dictionary, smartFormatting, correctsEarly, translateTo, microphone, output
+        case screenContext, visionModel
     }
 
     public init(from decoder: Decoder) throws {
@@ -262,6 +299,8 @@ public struct DictationPreset: Codable, Equatable, Sendable {
         correctsEarly = try values.decodeIfPresent(Bool.self, forKey: .correctsEarly) ?? true
         translateTo = try values.decodeIfPresent(String.self, forKey: .translateTo)
         microphone = try values.decodeIfPresent(SavedMicrophone.self, forKey: .microphone)
+        screenContext = try values.decodeIfPresent(ScreenContext.self, forKey: .screenContext) ?? .off
+        visionModel = try values.decodeIfPresent(VisionModel.self, forKey: .visionModel)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -280,7 +319,14 @@ public struct DictationPreset: Codable, Equatable, Sendable {
         try values.encode(correctsEarly, forKey: .correctsEarly)
         try values.encodeIfPresent(translateTo, forKey: .translateTo)
         try values.encodeIfPresent(microphone, forKey: .microphone)
+        if screenContext != .off { try values.encode(screenContext, forKey: .screenContext) }
+        try values.encodeIfPresent(visionModel, forKey: .visionModel)
     }
+
+    /// The window is read only when there is a text model to use what it shows.
+    public var usesScreenContext: Bool { textProvider != nil && screenContext != .off }
+    /// An image model describes the window as well.
+    public var describesScreen: Bool { usesScreenContext && screenContext == .textAndImage }
 
     /// One term per line or comma-separated; blanks and repeats are dropped.
     public static func terms(_ text: String) -> [String] {
@@ -305,9 +351,10 @@ public struct DictationPreset: Codable, Equatable, Sendable {
             if textProvider == .custom, !Self.validAddress(baseURL) { result.append(.address) }
             if !valid(textModel) { result.append(.textModel) }
         }
+        if describesScreen, visionModel.map({ !$0.provider.supportsImages || !valid($0.model) }) ?? true { result.append(.visionModel) }
         if instructions.count > Self.maximumInstructions { result.append(.instructionsTooLong(instructions.count)) }
         if !pastes && !copies { result.append(.noOutput) }
-        if ([speechModel, textModel, instructions, baseURL] + dictionary + [microphone?.uid, microphone?.name].compactMap { $0 }).contains(where: { $0.utf8.contains(0) }) {
+        if ([speechModel, textModel, instructions, baseURL] + dictionary + [microphone?.uid, microphone?.name, visionModel?.model].compactMap { $0 }).contains(where: { $0.utf8.contains(0) }) {
             result.append(.unsupportedCharacter)
         }
         return result
@@ -353,7 +400,7 @@ extension HostAction {
     /// Types into whichever application is in front.
     var typesKeys: Bool {
         switch self {
-        case .keyboard: return true
+        case .keyboard, .editLastDictation: return true
         case .macro(let steps): return steps.contains { if case .keyboard = $0 { return true } else { return false } }
         case .combo(let combo): return combo.items.contains(where: \.typesKeys)
         case .application, .library, .momentaryLayer, .script, .shortcut, .dictation: return false
@@ -362,7 +409,7 @@ extension HostAction {
 
     var needsSession: Bool {
         switch self {
-        case .script, .shortcut, .combo, .dictation: return true
+        case .script, .shortcut, .combo, .dictation, .editLastDictation: return true
         case .keyboard, .application, .macro, .library, .momentaryLayer: return false
         }
     }

@@ -347,12 +347,17 @@ struct DictationLanes: View {
                 let pulse = Int(context.date.timeIntervalSinceReferenceDate / Self.pace) % 2 == 0
                 VStack(alignment: .leading, spacing: 3) {
                     lane(.record, "mic.fill", "Listen", TraceSpan.Lane.audio.color, now, pulse, slots)
+                    if progress.screen { lane(.screen, "macwindow", "Screen", TraceSpan.Lane.screen.color, now, pulse, slots) }
                     lane(.transcribe, "waveform", "Transcribe", TraceSpan.Lane.speech.color, now, pulse, slots)
                     if progress.textModel != nil { lane(.correct, "text.badge.checkmark", "Correct", TraceSpan.Lane.text.color, now, pulse, slots) }
                 }
             }
         }
-        .frame(height: progress.textModel != nil ? 3 * Self.token.height + 6 : 2 * Self.token.height + 3)
+        .frame(height: Self.height(lanes: 2 + (progress.textModel != nil ? 1 : 0) + (progress.screen ? 1 : 0)))
+    }
+
+    static func height(lanes: Int) -> CGFloat {
+        CGFloat(lanes) * token.height + CGFloat(max(0, lanes - 1)) * 3
     }
 
     private func lane(_ kind: DictationProgress.Stage.Kind, _ icon: String, _ name: String, _ color: Color, _ now: Date,

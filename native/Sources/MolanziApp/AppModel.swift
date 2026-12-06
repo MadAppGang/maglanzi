@@ -181,6 +181,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var transcribing: Set<UUID> = []
     let history: DictationHistory
     let fixes: DictationFixes
+    /// Corrects the last dictation from any app.
+    private(set) lazy var correction = DictationCorrectionPanel(history: history, fixes: fixes)
     let voice: VoiceServices
     let monitor = DictationMonitor()
     let layers = LayerMonitor()
@@ -188,7 +190,8 @@ final class AppModel: ObservableObject {
     let meetings: MeetingCenter
     var didChange: (() -> Void)?
     private lazy var service = NativeDeviceService(demo: demo, heartbeatIdleTimeout: heartbeatIdleMinutes == 0 ? nil : TimeInterval(heartbeatIdleMinutes * 60),
-                                                   environment: ActionEnvironment(startDictation: startDictation)) { [weak self] snapshot in
+                                                   environment: ActionEnvironment(startDictation: startDictation,
+                                                                                  editLastDictation: editLastDictation)) { [weak self] snapshot in
         DispatchQueue.main.async { self?.receive(snapshot) }
     }
 
@@ -202,11 +205,25 @@ final class AppModel: ObservableObject {
             onProgress: { monitor.receive($0) },
             onResult: { result in DispatchQueue.main.async { MainActor.assumeIsolated { history.add(result) } } },
             onStep: { id, step in DispatchQueue.main.async { MainActor.assumeIsolated { history.add(step, to: id) } } })
+        let correction = correction
         return { preset in
             let job = VoiceDictation.start(fixes.apply(preset), observer: observer)
             monitor.track(job)
-            return job
+            return PasteRecordingJob(job) { id, paste, element in
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        history.setPasted(id, paste)
+                        correction.remember(id, element: element)
+                    }
+                }
+            }
         }
+    }
+
+    /// Called on the device thread; the panel opens on the main thread.
+    private var editLastDictation: (DictationEditRequest) -> Void {
+        let correction = correction
+        return { request in DispatchQueue.main.async { MainActor.assumeIsolated { correction.open(request) } } }
     }
 
     init(demo: Bool, defaults: UserDefaults = .standard,
@@ -524,7 +541,7 @@ final class AppModel: ObservableObject {
         guard canEdit else { return false }
         switch keymap?.resolve(action) ?? action {
         case .momentaryLayer: return activeStage == .main && ControlSlot.isPressable(selected)
-        case .dictation: return activeStage == .main
+        case .dictation, .editLastDictation: return activeStage == .main
         default: return true
         }
     }
@@ -660,6 +677,7 @@ final class AppModel: ObservableObject {
         case .shortcut(let target): return lf("Shortcut · %@", target.name)
         case .combo(let combo): return lf(combo.mode == .sequence ? "Run %d actions one by one" : "Run %d actions at once", combo.items.count)
         case .dictation: return l("Dictation")
+        case .editLastDictation: return l("Edit last dictation")
         case .library(let id):
             guard let item = libraryItems.first(where: { $0.id == id }) else { return l("The referenced action was not found. Select another action.") }
             return libraryItemLabel(item)
@@ -899,7 +917,7 @@ final class AppModel: ObservableObject {
     func canRepeatAction(_ index: Int, gesture: AssignmentGesture) -> Bool {
         switch action(index, gesture: gesture) {
         case .application, .macro, .script, .shortcut, .combo: return ControlSlot.isPressable(index)
-        case .keyboard, .library, .momentaryLayer, .dictation, nil: return false
+        case .keyboard, .library, .momentaryLayer, .dictation, .editLastDictation, nil: return false
         }
     }
     func actionBehaviorLabel(index: Int? = nil, gesture: AssignmentGesture? = nil) -> String {

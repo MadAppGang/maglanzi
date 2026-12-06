@@ -19,6 +19,7 @@ struct DictationEditor: View {
     @State private var keyVersion = 0
     @State private var keyError: String?
     @State private var terms = ""
+    @State private var screenAllowed = ScreenPermission.granted
     @FocusState private var focusedKey: String?
 
     static func providerName(_ provider: VoiceProvider) -> String {
@@ -50,13 +51,22 @@ struct DictationEditor: View {
             Divider()
             test
             if let keyError { Text(keyError).font(.callout).foregroundStyle(.orange) }
-            caption(privacyNote + " Keys are stored in this Mac's Keychain and never written to profiles.")
+            caption(privacyNote + " " + screenNote + "Keys are stored in this Mac's Keychain and never written to profiles.")
         }
         .onAppear {
             terms = preset.dictionary.joined(separator: "\n")
             refreshKeys()
             model.localModels.refresh()
             microphones.start()
+            screenAllowed = ScreenPermission.granted
+        }
+        // Coming back from System Settings.
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            screenAllowed = ScreenPermission.granted
+        }
+        .onChange(of: preset.screenContext) { _, context in
+            guard context == .textAndImage, preset.visionModel == nil else { return }
+            preset.visionModel = Self.suggestedVisionModel(preset)
         }
         .onDisappear { tester.cancel() }
         .onChange(of: preset.baseURL) { _, _ in refreshKeys() }
@@ -82,6 +92,13 @@ struct DictationEditor: View {
             return textStays ? "Audio and text stay on this Mac." : "Audio stays on this Mac. Text is sent to the cleanup provider."
         }
         return preset.textProvider == .local ? "Audio is sent to the speech provider. Cleanup runs on this Mac." : "Audio and text are sent to the selected providers."
+    }
+
+    private var screenNote: String {
+        guard preset.usesScreenContext else { return "" }
+        let text = preset.textProvider == .local ? "Text on screen is read on this Mac and stays here." : "Text on screen is sent to the text cleanup provider."
+        guard preset.describesScreen else { return text + " " }
+        return text + " A screenshot of the window is sent to " + (preset.visionModel.map { Self.providerName($0.provider) } ?? "the image provider") + ". "
     }
 
     private func caption(_ text: String) -> some View {
@@ -229,6 +246,83 @@ struct DictationEditor: View {
             }.frame(width: 260, alignment: .leading)
             if let provider = preset.textProvider { cleanupDetails(provider) }
             translation
+            screenContext
+        }
+    }
+
+    // MARK: Screen context
+
+    static func screenContextName(_ context: ScreenContext) -> String {
+        switch context {
+        case .off: return "Off"
+        case .text: return "Text on screen"
+        case .textAndImage: return "Text and image"
+        }
+    }
+
+    /// The text model's own provider and model when it reads images, so the common case needs no choice.
+    static func suggestedVisionModel(_ preset: DictationPreset) -> VisionModel {
+        guard let provider = preset.textProvider, provider.supportsImages else { return VisionModel(provider: .openAI, model: "") }
+        return VisionModel(provider: provider, model: VoiceModelCatalog.readsImages(preset.textModel, provider: provider) ? preset.textModel : "")
+    }
+
+    private var visionProvider: Binding<VoiceProvider> {
+        Binding(get: { preset.visionModel?.provider ?? .openAI },
+                set: { provider in
+                    guard provider != preset.visionModel?.provider else { return }
+                    preset.visionModel = VisionModel(provider: provider, model: "")
+                    refreshKeys()
+                })
+    }
+
+    private var visionModelName: Binding<String> {
+        Binding(get: { preset.visionModel?.model ?? "" },
+                set: { preset.visionModel = VisionModel(provider: preset.visionModel?.provider ?? .openAI, model: $0) })
+    }
+
+    /// The text model reads the window the user dictates into, so it spells names and terms as they appear there.
+    @ViewBuilder private var screenContext: some View {
+        Picker("Screen context", selection: $preset.screenContext) {
+            ForEach(ScreenContext.allCases) { Text(Self.screenContextName($0)).tag($0) }
+        }
+        .pickerStyle(.segmented).frame(width: 380, alignment: .leading)
+        .disabled(preset.textProvider == nil)
+        if preset.textProvider == nil {
+            caption("Screen context is read by the text model: choose a text cleanup provider above to use it.")
+        } else {
+            switch preset.screenContext {
+            case .off:
+                caption("When on, the text model sees the words in the window you dictate into, such as names and the message you reply to, and spells and phrases the cleanup to fit.")
+            case .text:
+                caption("When you start, the window you dictate into is captured and its text is recognized on this Mac. The screenshot is kept in memory only and never saved.")
+            case .textAndImage:
+                caption("The window's text is recognized on this Mac, and an image model describes the screenshot while you speak. If it takes longer than 8 seconds, only the text is used. The screenshot is never saved.")
+                visionChoice
+            }
+            if preset.screenContext != .off && !screenAllowed { screenPermissionHint }
+        }
+    }
+
+    @ViewBuilder private var visionChoice: some View {
+        let provider = visionProvider.wrappedValue
+        Picker("Image provider", selection: visionProvider) {
+            ForEach(VoiceProvider.allCases.filter(\.supportsImages)) { Text(Self.providerName($0)).tag($0) }
+        }.frame(width: 260, alignment: .leading)
+        if provider != preset.speechProvider, provider != preset.textProvider { keyRow(provider) }
+        if savedKeys.contains(provider.rawValue) {
+            VoiceModelPicker(model: model, provider: provider, purpose: .vision, baseURL: "", keyVersion: keyVersion, selection: visionModelName)
+            caption("Only models that read images are listed. It can be a different model from the cleanup model.")
+        }
+    }
+
+    private var screenPermissionHint: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Molanzi needs Screen Recording permission to read the window. Until it has it, dictation works without screen context.")
+                .font(.callout).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 10) {
+                Button("Open Screen Recording Settings") { ScreenPermission.openSettings() }
+                caption("macOS may ask you to quit and reopen Molanzi after you allow it.")
+            }
         }
     }
 
@@ -397,6 +491,7 @@ struct DictationEditor: View {
     private var missingKeys: [VoiceProvider] {
         var needed = [preset.speechProvider]
         if let text = preset.textProvider, text != .custom, text != preset.speechProvider { needed.append(text) }
+        if preset.describesScreen, let vision = preset.visionModel?.provider, !needed.contains(vision) { needed.append(vision) }
         return needed.filter { $0.usesKey && !savedKeys.contains($0.rawValue) }
     }
 

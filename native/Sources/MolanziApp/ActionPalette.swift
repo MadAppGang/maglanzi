@@ -64,7 +64,7 @@ enum LibraryActionKind {
         case .shortcut: return self == .shortcut
         case .combo: return self == .combo
         case .dictation: return self == .dictation
-        case .keyboard, .library, .momentaryLayer: return false
+        case .keyboard, .library, .momentaryLayer, .editLastDictation: return false
         }
     }
 }
@@ -90,7 +90,7 @@ struct ActionPalette: View {
     }
     /// Key sections share one scrolling view; the other entries each switch to a view of their own.
     private enum Mode: Equatable {
-        case keys, shortcut, layer, library(LibraryActionKind)
+        case keys, shortcut, layer, library(LibraryActionKind), correction
     }
     private struct SidebarEntry: Identifiable {
         let title: String
@@ -111,6 +111,7 @@ struct ActionPalette: View {
         [SidebarEntry(title: "Shortcut", symbol: "command", mode: .shortcut),
          SidebarEntry(title: "Layer", symbol: "square.stack", mode: .layer)]
             + LibraryActionKind.all.map { SidebarEntry(title: $0.title, symbol: $0.symbol, mode: .library($0)) }
+            + [SidebarEntry(title: "Edit dictation", symbol: "text.cursor", mode: .correction)]
     }
     private var rowHeight: CGFloat {
         let count = KeyCatalog.pickerSections.count + otherEntries.count
@@ -173,6 +174,7 @@ struct ActionPalette: View {
                     case .shortcut: ShortcutAssignmentEditor(model: model)
                     case .layer: layers
                     case .library(let kind): library(kind)
+                    case .correction: correction
                     }
                 }
             }
@@ -376,6 +378,25 @@ struct ActionPalette: View {
                     .accessibilityLabel(model.lf("Hold to Activate Layer %d", id))
                     .help("Single, double, and long press can each switch to their own layer.")
                 }
+            }
+        }
+    }
+
+    private var correction: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Edit last dictation").font(.headline)
+            Text("Opens the last dictation in a small window at the text cursor. Return saves the correction, which is remembered "
+                + "as when a transcript is edited in History, and replaces the pasted text if it is still right before the cursor. "
+                + "Otherwise the corrected text is copied. Shift+Return adds a line, Esc closes without changes.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 90, maximum: 180), spacing: 8)], spacing: 8) {
+                specialKeys
+                Button { model.assignToStage(.editLastDictation) } label: {
+                    Label(model.l("Edit last dictation"), systemImage: "text.cursor")
+                }
+                .buttonStyle(KeycapButtonStyle(selected: model.selectedStageAction == .editLastDictation))
+                .disabled(!model.stageAccepts(.editLastDictation))
+                .accessibilityLabel(model.l("Assign Edit last dictation"))
             }
         }
     }

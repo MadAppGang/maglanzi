@@ -75,7 +75,7 @@ final class HostActionRunner {
         case .macro(let sequence): steps = sequence
         case .library: throw HostActionError.missingLibraryAction
         case .momentaryLayer: throw HostKeymapError.invalidLayerAction
-        case .script, .shortcut, .combo, .dictation: throw HostActionError.invalidLibraryAction
+        case .script, .shortcut, .combo, .dictation, .editLastDictation: throw HostActionError.invalidLibraryAction
         }
         queue.append(Work(index: index, steps: steps))
         return true

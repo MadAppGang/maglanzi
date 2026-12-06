@@ -18,6 +18,8 @@ public struct DictationRecord: Codable, Equatable, Identifiable, Sendable {
     public var versionOf: UUID?
     /// The user's own words about this transcript.
     public var note: String?
+    /// Where the text was pasted; nil when it was only copied.
+    public var pasted: DictationPaste?
 
     public init(date: Date = Date(), result: DictationResult) {
         id = result.id
@@ -105,6 +107,7 @@ public final class DictationHistory: ObservableObject {
         } else {
             var new = DictationRecord(date: old.date, result: result)
             new.original = old.failure == nil && old.text != new.text ? old.text : old.original
+            new.pasted = old.pasted
             records[index] = new
         }
         saveSteps(result.steps, result.id)
@@ -216,6 +219,23 @@ public final class DictationHistory: ObservableObject {
         save()
         return previous
     }
+
+    /// Saves a corrected transcript and learns from the correction, as editing it in the History tab does.
+    /// Returns what was learned, or nil when nothing changed.
+    public func correct(_ id: UUID, text: String, fixes: DictationFixes) -> DictationFixes.Lesson? {
+        guard let previous = edit(id, text: text) else { return nil }
+        return fixes.learn(from: previous, to: text)
+    }
+
+    /// Records where the text of a transcript was pasted, or pasted again after a correction.
+    public func setPasted(_ id: UUID, _ paste: DictationPaste) {
+        guard let index = records.firstIndex(where: { $0.id == id }), records[index].pasted != paste else { return }
+        records[index].pasted = paste
+        save()
+    }
+
+    /// The newest transcript that has text, the one a correction of the last dictation opens.
+    public var lastFinished: DictationRecord? { records.first { $0.failure == nil && !$0.text.isEmpty } }
 
     /// An empty note removes it.
     public func setNote(_ id: UUID, note: String) {

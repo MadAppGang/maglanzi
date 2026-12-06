@@ -312,7 +312,7 @@ public struct HostKeymap: Codable, Equatable, Sendable {
                     }
                     guard let resolved = resolve(hook) else { throw HostActionError.missingLibraryAction }
                     switch resolved {
-                    case .momentaryLayer, .dictation: throw HostActionError.invalidHook
+                    case .momentaryLayer, .dictation, .editLastDictation: throw HostActionError.invalidHook
                     default: try resolved.validate()
                     }
                 }
@@ -349,7 +349,7 @@ public struct HostKeymap: Codable, Equatable, Sendable {
             switch item.action {
             case .application, .macro, .script, .shortcut, .dictation: return item.action
             case .combo(let combo): return resolve(combo: combo)
-            case .keyboard, .library, .momentaryLayer: return nil
+            case .keyboard, .library, .momentaryLayer, .editLastDictation: return nil
             }
         case .combo(let combo): return resolve(combo: combo)
         default: return action
@@ -363,7 +363,7 @@ public struct HostKeymap: Codable, Equatable, Sendable {
             guard let member = actionLibrary.first(where: { $0.id == id })?.action else { return nil }
             switch member {
             case .application, .macro, .script, .shortcut: items.append(member)
-            case .keyboard, .library, .momentaryLayer, .combo, .dictation: return nil
+            case .keyboard, .library, .momentaryLayer, .combo, .dictation, .editLastDictation: return nil
             }
         }
         return .combo(ActionCombo(mode: combo.mode, items: items))

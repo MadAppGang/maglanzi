@@ -233,7 +233,7 @@ final class ActionSessionEngine {
 
     private func makeAction(_ plan: ActionPlan) -> ActionTask {
         if plan.behavior == .repeatWhileHeld {
-            if case .dictation = plan.action { return factory.make(plan.action) }
+            if plan.action.isDictation || plan.action == .editLastDictation { return factory.make(plan.action) }
             return RepeatTask(count: nil) { [factory] in factory.make(plan.action) }
         }
         guard case .keyboard(let entries) = plan.action else { return factory.make(plan.action) }
