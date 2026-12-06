@@ -61,9 +61,11 @@ public final class MacCalendarSource: CalendarSource {
     }
 }
 
-/// The calendars a meeting is matched against, chosen by the user and remembered.
+/// The calendars a meeting is matched against, chosen by the user and remembered:
+/// the ones macOS knows, and those of Google accounts signed in to inside Molanzi.
 @MainActor
 public final class MeetingCalendars: ObservableObject {
+    /// Access to the calendars macOS knows.
     @Published public private(set) var access: CalendarAccess
     @Published public private(set) var accounts: [CalendarAccount] = []
     /// nil uses every calendar, including ones added later.
@@ -75,21 +77,36 @@ public final class MeetingCalendars: ObservableObject {
     @Published public var enabled: Bool {
         didSet { defaults.set(enabled, forKey: Self.enabledKey) }
     }
+    /// Whether the calendars macOS knows are read; off leaves only Google accounts.
+    @Published public var useMac: Bool {
+        didSet {
+            defaults.set(useMac, forKey: Self.useMacKey)
+            Task { await refresh() }
+        }
+    }
+    /// Google accounts whose sign-in ended and must be renewed.
+    @Published public private(set) var googleExpired: Set<String> = []
+    @Published public private(set) var signingIn = false
     private static let chosenKey = "meetingCalendars"
     private static let enabledKey = "meetingCalendarsEnabled"
+    private static let useMacKey = "meetingCalendarsUseMac"
     private let source: CalendarSource
+    public let google: GoogleCalendarSource?
     private let defaults: UserDefaults
 
-    public init(source: CalendarSource, defaults: UserDefaults = .standard) {
+    public init(source: CalendarSource, google: GoogleCalendarSource? = nil, defaults: UserDefaults = .standard) {
         self.source = source
+        self.google = google
         self.defaults = defaults
         access = source.access
         chosen = (defaults.array(forKey: Self.chosenKey) as? [String]).map(Set.init)
         enabled = defaults.object(forKey: Self.enabledKey) as? Bool ?? true
+        useMac = defaults.object(forKey: Self.useMacKey) as? Bool ?? true
         source.onChange = { [weak self] in Task { await self?.refresh() } }
     }
 
     public func requestAccess() async {
+        if !useMac { useMac = true }
         do {
             _ = try await source.requestAccess()
             error = nil
@@ -97,19 +114,66 @@ public final class MeetingCalendars: ObservableObject {
         await refresh()
     }
 
+    /// Whether Google accounts are listed, so the calendars section has something to show without macOS access.
+    public var hasGoogleAccounts: Bool { !(google?.emails.isEmpty ?? true) }
+
     public func refresh() async {
         access = source.access
-        guard access == .granted else { accounts = []; return }
+        var found: [CalendarAccount] = []
+        var problems: [String] = []
+        if useMac, access == .granted {
+            do { found = try await source.accounts() } catch { problems.append(error.localizedDescription) }
+        }
+        if let google {
+            let (googleAccounts, googleErrors) = await google.accounts()
+            found += googleAccounts
+            problems += googleErrors
+            googleExpired = google.expired
+        }
+        accounts = found
+        error = problems.isEmpty ? nil : problems.joined(separator: "\n")
+    }
+
+    /// Signs in to a Google account in the browser; with an address, renews that account's sign-in.
+    public func signInToGoogle(_ email: String? = nil) async {
+        guard let google, !signingIn else { return }
+        signingIn = true
+        defer { signingIn = false }
         do {
-            accounts = try await source.accounts()
-            error = nil
-        } catch { self.error = error.localizedDescription }
+            let added = try await google.signIn(hint: email)
+            // A calendar chosen one by one stays that way; a new account's calendars join the choice.
+            await refresh()
+            if var picked = chosen, email == nil {
+                let fresh = accounts.first { $0.id == GoogleCalendarSource.idPrefix + added }?.calendars.map(\.id) ?? []
+                picked.formUnion(fresh)
+                chosen = picked
+            }
+        } catch {
+            if (error as NSError).domain == "com.apple.AuthenticationServices.WebAuthenticationSession", (error as NSError).code == 1 { return }
+            self.error = error.localizedDescription
+        }
+    }
+
+    public func removeGoogle(_ email: String) async {
+        guard let google else { return }
+        await google.remove(email)
+        if let picked = chosen {
+            chosen = picked.filter { !$0.hasPrefix(GoogleCalendarSource.calendarID(email, "")) }
+        }
+        await refresh()
     }
 
     /// The event a meeting starting now belongs to, if any.
     public func event(at now: Date = Date()) async -> CalendarEvent? {
-        guard enabled, source.access == .granted,
-              let events = try? await source.events(from: now, to: now + MeetingMatcher.lead, calendars: chosen) else { return nil }
+        guard enabled else { return nil }
+        var events: [CalendarEvent] = []
+        if useMac, source.access == .granted {
+            let mac = chosen.map { $0.filter { !$0.hasPrefix(GoogleCalendarSource.idPrefix) } }
+            events += (try? await source.events(from: now, to: now + MeetingMatcher.lead, calendars: mac)) ?? []
+        }
+        if let google {
+            events += await google.events(from: now, to: now + MeetingMatcher.lead, calendars: chosen)
+        }
         return MeetingMatcher.event(at: now, in: events)
     }
 }

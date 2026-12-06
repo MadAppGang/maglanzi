@@ -39,13 +39,18 @@ final class MeetingCenter: ObservableObject {
     private let defaults: UserDefaults
     private var subscriptions: Set<AnyCancellable> = []
 
-    init(store: MeetingStore, defaults: UserDefaults = .standard, calendarSource: CalendarSource? = nil) {
+    init(store: MeetingStore, defaults: UserDefaults = .standard, calendarSource: CalendarSource? = nil,
+         googleCalendars: GoogleCalendarSource? = nil) {
         self.defaults = defaults
+        // Tests that bring their own calendars get no Google sign-in.
+        let google = googleCalendars ?? (calendarSource == nil ? GoogleSignIn.calendarSource(defaults: defaults) : nil)
         let calendarSource = calendarSource ?? MacCalendarSource()
         self.store = store
         detector = MeetingDetector(defaults: defaults)
         recorder = MeetingRecorder(store: store, detector: detector)
-        calendars = MeetingCalendars(source: calendarSource, defaults: defaults)
+        calendars = MeetingCalendars(source: calendarSource,
+                                     google: google,
+                                     defaults: defaults)
         offers = !defaults.bool(forKey: Self.offersKey)
         let saved = defaults.data(forKey: Self.presetKey).flatMap { try? JSONDecoder().decode(DictationPreset.self, from: $0) }
         preset = saved ?? Self.defaultPreset
