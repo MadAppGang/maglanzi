@@ -1,0 +1,42 @@
+{
+  "version": 2,
+  "profiles": {
+    "default": {
+      "name": "default",
+      "plugins": {
+        "code-search@magus": "latest",
+        "multimodel@magus": "latest",
+        "claudish@magus": "latest",
+        "dev@magus": "latest",
+        "aside@magus": "latest",
+        "browser-use@magus": "latest",
+        "designer@magus": "latest",
+        "terminal@magus": "latest",
+        "orchestrator@magus": "latest",
+        "madbench@magus": "latest"
+      },
+      "createdAt": "2026-11-30T08:33:34.653Z",
+      "updatedAt": "2026-11-30T08:33:55.457Z",
+      "settings": {
+        "code-search": {
+          "engine": "codegraph",
+          "setup": "active",
+          "engines": {
+            "codegraph": {
+              "command": "codegraph",
+              "args": [
+                "serve",
+                "--mcp"
+              ],
+              "env": {
+                "CODEGRAPH_MCP_TOOLS": "explore,node,search,callers,callees,impact,files,status"
+              },
+              "callTimeoutMs": 30000
+            }
+          }
+        }
+      }
+    }
+  },
+  "default": "default"
+}

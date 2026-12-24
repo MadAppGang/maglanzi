@@ -46,6 +46,9 @@ ai-docs/sessions/
 .mnemex/
 # Local agent workspaces and runtime artifacts should stay out of team history.
 .agents/
+.codegraph/
+/.claude/worktrees
+/.build
 
 # Personal dictations and everything derived from them
 bench/text-cleanup/private/
