@@ -1,11 +1,11 @@
 name: Release
 
-# A pushed v* tag builds, signs, notarizes and attaches the DMG to a draft GitHub Release.
+# A pushed version tag such as v1.0.0 builds, signs, notarizes and attaches the DMG to a draft GitHub Release.
 # A manual run on a branch does the same but keeps the DMG as a workflow artifact;
 # a manual run on a tag publishes like a pushed tag.
 on:
   push:
-    tags: ['v*']
+    tags: ['v[0-9]*']
   workflow_dispatch:
 
 permissions:
