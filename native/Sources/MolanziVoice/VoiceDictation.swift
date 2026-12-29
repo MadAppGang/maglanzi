@@ -24,40 +24,6 @@ extension VoiceRecording {
     func level() -> Float? { nil }
 }
 
-final class MicrophoneRecorder: VoiceRecording {
-    private var recorder: AVAudioRecorder?
-    var source: String? { AVCaptureDevice.default(for: .audio)?.localizedName }
-    private let url = FileManager.default.temporaryDirectory.appendingPathComponent("molanzi-\(UUID().uuidString).wav")
-
-    func start() throws {
-        // Created readable by this user only before any audio is written.
-        FileManager.default.createFile(atPath: url.path, contents: nil, attributes: [.posixPermissions: 0o600])
-        let recorder = try AVAudioRecorder(url: url, settings: [
-            AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 16_000, AVNumberOfChannelsKey: 1,
-            AVLinearPCMBitDepthKey: 16, AVLinearPCMIsFloatKey: false, AVLinearPCMIsBigEndianKey: false
-        ])
-        recorder.isMeteringEnabled = true
-        guard recorder.record(forDuration: 300) else {
-            try? FileManager.default.removeItem(at: url)
-            throw VoiceError.recordingFailed
-        }
-        self.recorder = recorder
-    }
-
-    func level() -> Float? {
-        guard let recorder else { return nil }
-        recorder.updateMeters()
-        return recorder.peakPower(forChannel: 0)
-    }
-
-    func stop() -> Data? {
-        recorder?.stop()
-        recorder = nil
-        defer { try? FileManager.default.removeItem(at: url) }
-        return try? Data(contentsOf: url)
-    }
-}
-
 public struct DictationResult: Equatable, Sendable {
     public var id: UUID
     public var raw: String
@@ -73,6 +39,8 @@ public struct DictationResult: Equatable, Sendable {
     public var failure: String?
     /// The recording as a WAV file.
     public var audio: Data?
+    /// The microphone the recording came from.
+    public var microphone: String?
 
     public init(id: UUID = UUID(), raw: String, text: String, warning: String? = nil, audioSeconds: Double = 0, speechSeconds: Double = 0,
                 cleanupSeconds: Double? = nil, preset: DictationPreset, steps: [DictationStep] = [], failure: String? = nil) {
@@ -371,6 +339,7 @@ final class VoiceDictationJob: VoiceJob, @unchecked Sendable {
         var result = DictationResult(id: id, raw: "", text: "", audioSeconds: audioSeconds, preset: preset,
                                      steps: trace.steps, failure: reason)
         result.audio = recorded
+        result.microphone = trace.progress.microphone
         observer.onResult(result)
     }
 
@@ -401,6 +370,7 @@ final class VoiceDictationJob: VoiceJob, @unchecked Sendable {
         var result = result
         result.steps = trace.steps
         result.audio = recorded
+        result.microphone = trace.progress.microphone
         resultValue = result
         // The history must know the result before anyone can report its delivery.
         observer.onResult(result)
@@ -436,8 +406,7 @@ public enum VoiceDictation {
             }
         }
         if preset.textProvider == .local { LocalCleanup.prepare(preset.textModel) }
-        // Only the engine can record from a chosen microphone; the file recorder always uses the system default.
-        let recorder: VoiceRecording = live == nil && preset.microphone == nil ? MicrophoneRecorder() : MicrophoneStreamer(microphone: preset.microphone)
+        let recorder: VoiceRecording = MicrophoneStreamer(microphone: preset.microphone)
         let job = VoiceDictationJob(preset: preset, backend: backend, recorder: recorder, live: live, observer: observer,
                                     screen: preset.usesScreenContext ? .system : nil)
         AVCaptureDevice.requestAccess(for: .audio) { granted in

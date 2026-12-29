@@ -582,7 +582,9 @@ final class LiveTests: XCTestCase {
         let audio = Wave.file(Data(repeating: 0x20, count: 64_000))
         var failed = DictationResult(raw: "", text: "", preset: DictationPreset(), failure: "offline")
         failed.audio = audio
+        failed.microphone = "M4"
         history.add(failed)
+        XCTAssertEqual(history.records[0].microphone, "M4")
         XCTAssertEqual(history.audio(failed.id), audio)
         let path = try XCTUnwrap(history.audioURL(failed.id)).path
         XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: path)[.posixPermissions] as? Int, 0o600)
@@ -606,6 +608,8 @@ final class LiveTests: XCTestCase {
         XCTAssertNil(history.records[0].failure)
         XCTAssertEqual(history.records[0].text, "bytes \(audio.count)")
         XCTAssertNil(history.records[0].original)
+        // Transcribing the kept recording again keeps the microphone it came from.
+        XCTAssertEqual(history.records[0].microphone, "M4")
 
         // A failed second attempt keeps the text.
         history.replace(failed)
@@ -617,6 +621,7 @@ final class LiveTests: XCTestCase {
         history.addVersion(version, of: failed.id, audio: audio)
         XCTAssertEqual(history.records.map(\.id), [version.id, failed.id])
         XCTAssertEqual(history.records[0].versionOf, failed.id)
+        XCTAssertEqual(history.records[0].microphone, "M4")
         XCTAssertEqual(history.records[1].text, "bytes \(audio.count)")
         XCTAssertEqual(history.audio(version.id), audio)
         history.remove(version.id)

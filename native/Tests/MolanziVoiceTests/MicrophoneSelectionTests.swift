@@ -38,3 +38,34 @@ final class MicrophoneSelectionTests: XCTestCase {
         XCTAssertEqual(MicrophoneOption.list(saved: desk.saved, devices: [desk]).count, 2)
     }
 }
+
+final class ChannelPickerTests: XCTestCase {
+    private func tone(_ amplitude: Float, _ count: Int = 480) -> [Float] {
+        (0..<count).map { amplitude * sin(Float($0) * 0.3) }
+    }
+
+    func testAMicrophoneInTheSecondSocketIsHeard() {
+        var picker = ChannelPicker()
+        let silent = [Float](repeating: 0, count: 480)
+        // Socket 1 empty, socket 2 the microphone, sockets 3 and 4 the computer's playback.
+        XCTAssertEqual(picker.mono([silent, tone(0.2), tone(0.9), tone(0.9)]), tone(0.2))
+        XCTAssertEqual(picker.channel, 1)
+    }
+
+    func testTheChoiceHoldsUntilTheOtherChannelIsClearlyLouder() {
+        var picker = ChannelPicker()
+        XCTAssertEqual(picker.mono([tone(0.10), tone(0.15)]), tone(0.10))
+        XCTAssertEqual(picker.channel, 0)
+        XCTAssertEqual(picker.mono([tone(0.01), tone(0.2)]), tone(0.2))
+        XCTAssertEqual(picker.channel, 1)
+        // Equal stereo channels never flip.
+        XCTAssertEqual(picker.mono([tone(0.3), tone(0.3)]), tone(0.3))
+        XCTAssertEqual(picker.channel, 1)
+    }
+
+    func testOneChannelIsUsedAsItIs() {
+        var picker = ChannelPicker()
+        XCTAssertEqual(picker.mono([tone(0.4)]), tone(0.4))
+        XCTAssertNil(picker.mono([]))
+    }
+}

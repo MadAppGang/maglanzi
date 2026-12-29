@@ -84,21 +84,38 @@ public enum AudioInputDevices {
 
     /// Calls `onChange` on the main queue whenever a device is added or removed, until the result is released.
     public static func observe(_ onChange: @escaping () -> Void) -> AnyObject {
-        DeviceListObservation(onChange)
+        AudioPropertyObservation(kAudioHardwarePropertyDevices, onChange)
+    }
+
+    /// Calls `onChange` on the main queue whenever the system default input changes, until the result is released.
+    public static func observeDefault(_ onChange: @escaping () -> Void) -> AnyObject {
+        AudioPropertyObservation(kAudioHardwarePropertyDefaultInputDevice, onChange)
+    }
+
+    /// Calls `onChange` on the main queue whenever the device's sample rate changes, until the result is released.
+    static func observeRate(_ id: AudioDeviceID, _ onChange: @escaping () -> Void) -> AnyObject {
+        AudioPropertyObservation(kAudioDevicePropertyNominalSampleRate, of: id, onChange)
+    }
+
+    static func rate(_ id: AudioDeviceID) -> Double? {
+        CoreAudioProperty.value(id, kAudioDevicePropertyNominalSampleRate, as: Float64.self)
     }
 }
 
-private final class DeviceListObservation {
-    private var address = CoreAudioProperty.address(kAudioHardwarePropertyDevices)
+private final class AudioPropertyObservation {
+    private let object: AudioObjectID
+    private var address: AudioObjectPropertyAddress
     private let block: AudioObjectPropertyListenerBlock
     private let registered: Bool
 
-    init(_ onChange: @escaping () -> Void) {
+    init(_ selector: AudioObjectPropertySelector, of object: AudioObjectID = AudioObjectID(kAudioObjectSystemObject), _ onChange: @escaping () -> Void) {
+        self.object = object
+        address = CoreAudioProperty.address(selector)
         block = { _, _ in onChange() }
-        registered = AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &address, .main, block) == noErr
+        registered = AudioObjectAddPropertyListenerBlock(object, &address, .main, block) == noErr
     }
 
     deinit {
-        if registered { AudioObjectRemovePropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &address, .main, block) }
+        if registered { AudioObjectRemovePropertyListenerBlock(object, &address, .main, block) }
     }
 }

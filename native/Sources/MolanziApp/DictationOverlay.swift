@@ -265,6 +265,10 @@ struct DictationProgressView: View {
                             .font(.system(size: 12).monospacedDigit()).foregroundStyle(.secondary)
                     }
                 }
+                if let microphone = progress.microphone {
+                    Label(microphone, systemImage: "mic")
+                        .font(.system(size: 11)).foregroundStyle(.white.opacity(0.6)).lineLimit(1)
+                }
                 Spacer(minLength: 8)
                 if progress.active {
                     Text("esc to cancel").font(.system(size: 11)).foregroundStyle(.white.opacity(0.45))
