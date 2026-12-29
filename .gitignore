@@ -50,5 +50,6 @@ ai-docs/sessions/
 # Personal dictations and everything derived from them
 bench/text-cleanup/private/
 bench/speech/private/
+bench/speakers/private/
 bench/**/reports/
 bench/**/.build/

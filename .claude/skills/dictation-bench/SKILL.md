@@ -1,16 +1,18 @@
 ---
 name: dictation-bench
-description: Builds and runs personal benchmarks for Molanzi dictation with madbench — which speech-to-text model transcribes your own recordings best (local models on this Mac against cloud models, scored by word error rate against a reference the strongest cloud models agree on), and which text model cleans up the transcript best (your own test cases, local GGUF models including ones LM Studio or Ollama downloaded, and cloud models). Use when someone wants to choose a speech or cleanup model, add a model to a comparison, write or fix test cases, or rerun or read either bench.
+description: Builds and runs personal benchmarks for Molanzi dictation with madbench — which speech-to-text model transcribes your own recordings best (local models on this Mac against cloud models, scored by word error rate against a reference the strongest cloud models agree on), and which text model cleans up the transcript best (your own test cases, local GGUF models including ones LM Studio or Ollama downloaded, and cloud models), and which speaker model recognizes the people in your recorded meetings. Use when someone wants to choose a speech, cleanup or speaker model, add a model to a comparison, write or fix test cases, or rerun or read any of the benches.
 ---
 
 # Dictation benches
 
-Two benches, run the same way: madbench starts a small adapter for every case, the adapter asks a
+Three benches, run the same way: madbench starts a small adapter for every case, the adapter asks a
 local server, the server runs the model with the app's own code, and a fixed grader scores the answer.
 
-- **Speech to text** (`bench/speech/`, second half of this file): your kept recordings, transcribed
+- **Speakers** (`bench/speakers/`, end of this file): clean clips of the people in your meetings,
+  compared with snapshots of their voices from other meetings.
+- **Speech to text** (`bench/speech/`, second part of this file): your kept recordings, transcribed
   by every model, scored by word error rate against a reference.
-- **Text cleanup** (`bench/text-cleanup/`, first half): your own test cases, scored pass or fail.
+- **Text cleanup** (`bench/text-cleanup/`, first part): your own test cases, scored pass or fail.
 
 # Text cleanup bench
 
@@ -361,3 +363,58 @@ reference list scores well partly because it helped make the reference, so compa
 with that in mind. Words differ as written: "30" and "thirty" count as an error, while case,
 punctuation, filler sounds, "OK"/"okay" and contractions do not. Live (streaming) models are scored
 here on the whole recording at once; their live behavior during a dictation is not measured.
+
+# Speaker bench
+
+Measures which model recognizes a colleague from a snapshot of their voice saved in another meeting.
+The models run on this Mac. Recordings, clips, names and voiceprints stay in `bench/speakers/private/`
+(git-ignored). They are other people's voices: never copy them out of it.
+
+| File | What it does |
+|---|---|
+| `bench/speakers/split.py` | Asks ElevenLabs who speaks when; uploads every meeting track and costs its price per hour of audio |
+| `bench/speakers/local.py` | Splits the same tracks on this Mac with Nemotron 3 Diarization, through FluidAudio's command line |
+| `bench/speakers/clips.py` | Cuts the clips both splitters give to the same single voice |
+| `bench/speakers/review.py` | The page where you name every voice by ear |
+| `bench/speakers/generate.py` | Writes the cases and `private/madbench.yaml` from the named voices |
+| `bench/speakers/serve.py` | Computes voiceprints and answers on `127.0.0.1:8768` |
+| `bench/speakers/adapter.py`, `grade.py`, `results.py` | madbench's harness binary with the controls `oracle` and `chance`, the check, and the table |
+| `bench/speakers/models.experiment.yaml` | Every model to score; a name is a file of `private/models` without `.onnx` |
+
+None of the scored models may label the clips, or it would favor its own choices. Names that
+ElevenLabs infers from the conversation are sometimes wrong, so only the names you give count.
+
+```bash
+cd bench/speakers
+uv venv --python 3.12 private/venv && uv pip install --python private/venv/bin/python onnxruntime sherpa-onnx numpy soundfile
+python3 -I split.py
+python3 -I local.py <path to fluidaudiocli>
+python3 -I clips.py
+python3 -I review.py                       # open http://127.0.0.1:8767 and name every voice
+python3 -I generate.py
+ls private/models | sed 's/.onnx//' | xargs -P 4 -n 1 private/venv/bin/python serve.py --fill
+private/venv/bin/python serve.py --time wespeaker-resnet34 redimnet2-plus    # with nothing else running
+private/venv/bin/python serve.py           # leave it running
+madbench models.experiment.yaml --plain --concurrency 1 --report-json private/reports/models.json
+python3 -I results.py private/reports/models.json
+```
+
+`app.py` checks the app's own recognition, with its converted model, limits and matching, on the same
+named voices. It fails when anyone gets a wrong name:
+
+```bash
+python3 bench/speakers/app.py
+MOLANZI_VOICES=$PWD/bench/speakers/private/app-check swift test --package-path native --filter testRecognizesPeopleInRealMeetings
+```
+
+Keep `--concurrency 1`: madbench 0.66.0 can crash with `concurrent map iteration and map write` when
+scenarios of this bench run side by side.
+
+To finish sooner, start several madbench processes with different `--variant <model>` options and their
+own report files, then give `results.py` all the reports. `--without <voice>` leaves out a voice whose
+name is in doubt.
+
+Check before trusting the table: `oracle` must have no errors and `chance` about half of them. A model
+that is right within a call and wrong across meetings usually points to a wrong name: listen to that
+voice again before blaming the model. A few people make a small test, so treat models within a few
+points of each other as equal.
