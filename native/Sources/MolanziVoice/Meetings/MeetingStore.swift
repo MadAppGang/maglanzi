@@ -24,14 +24,19 @@ public final class MeetingStore: ObservableObject {
 
     /// Newest first.
     @Published public private(set) var meetings: [Meeting] = []
+    /// Everyone the user named, with their voices; by name.
+    @Published public private(set) var people: [Person] = []
     @Published public private(set) var error: String?
     /// What runs for each meeting right now.
     @Published public private(set) var work: [UUID: MeetingWork] = [:]
     /// Recordings are converted to compact audio after a meeting ends; tests turn it off.
     var compactsAudio = true
+    /// Makes the voiceprints that recognize people; nil leaves voices numbered.
+    var voicePrinter: VoicePrinting? = CoreMLVoicePrinter.bundled
     /// The folder that holds every meeting's audio files.
     public let audioFolder: URL
     private let url: URL
+    private let peopleURL: URL
     private var loaded = false
     private var tasks: [UUID: Task<Void, Error>] = [:]
     private var compactionLoop: Task<Void, Never>?
@@ -42,27 +47,63 @@ public final class MeetingStore: ObservableObject {
     public init(url: URL = MeetingStore.defaultURL) {
         self.url = url
         audioFolder = url.deletingLastPathComponent().appendingPathComponent("meeting-audio")
+        peopleURL = url.deletingLastPathComponent().appendingPathComponent("people.json")
     }
 
     public func load() {
         guard !loaded else { return }
         loaded = true
-        guard FileManager.default.fileExists(atPath: url.path) else { return }
-        do {
-            meetings = try JSONDecoder().decode([Meeting].self, from: Data(contentsOf: url)).sorted { $0.start > $1.start }
-            compactAudio()
-        } catch {
-            // Keep the unreadable file aside so that the next save does not erase it.
-            let backup = url.deletingPathExtension().appendingPathExtension("unreadable-\(UUID().uuidString).json")
+        guard let savedPeople = read([Person].self, peopleURL, name: "people"), let saved = read([Meeting].self, url, name: "meetings") else {
+            loaded = false
+            return
+        }
+        people = savedPeople
+        meetings = saved.sorted { $0.start > $1.start }
+        recoverInterrupted()
+        compactAudio()
+    }
+
+    /// The list in a file, empty when there is none yet. An unreadable file is kept aside so that the next save does not
+    /// erase it; nil when that fails too.
+    private func read<Item: Decodable>(_ type: [Item].Type, _ file: URL, name: String) -> [Item]? {
+        guard FileManager.default.fileExists(atPath: file.path) else { return [] }
+        do { return try JSONDecoder().decode(type, from: Data(contentsOf: file)) } catch {
+            let backup = file.deletingPathExtension().appendingPathExtension("unreadable-\(UUID().uuidString).json")
             do {
-                try FileManager.default.moveItem(at: url, to: backup)
-                self.error = "The meetings file could not be read. It was kept as " + backup.lastPathComponent + "."
+                try FileManager.default.moveItem(at: file, to: backup)
+                self.error = "The \(name) file could not be read. It was kept as " + backup.lastPathComponent + "."
+                return []
             } catch {
-                loaded = false
-                self.error = "The meetings file could not be read: " + error.localizedDescription
+                self.error = "The \(name) file could not be read: " + error.localizedDescription
+                return nil
             }
         }
     }
+
+    /// Meetings still marked as recording when the app starts were cut off by a quit or a crash. Their audio files
+    /// were written as the call went on, so they are attached and the meeting is closed, ready to be transcribed again.
+    private func recoverInterrupted() {
+        var changed = false
+        for index in meetings.indices where meetings[index].end == nil {
+            var meeting = meetings[index]
+            var tracks: [MeetingAudioTrack] = []
+            for speaker in MeetingSpeaker.allCases {
+                let fileName = meeting.id.uuidString + "-" + speaker.rawValue + ".wav"
+                guard let bytes = try? WaveFileWriter.repair(audioFolder.appendingPathComponent(fileName)), bytes > 0 else { continue }
+                tracks.append(MeetingAudioTrack(speaker: speaker, fileName: fileName, offset: 0,
+                                                duration: Double(bytes) / MeetingAudioFormat.bytesPerSecond))
+            }
+            if meeting.audio.isEmpty { meeting.audio = tracks }
+            let length = meeting.audio.map(\.duration).max() ?? 0
+            meeting.end = meeting.start + length
+            meeting.warning = Self.interrupted
+            meetings[index] = meeting
+            changed = true
+        }
+        if changed { write() }
+    }
+
+    static let interrupted = "Molanzi stopped during this recording, so its transcript may be incomplete. Transcribe it again for the whole call."
 
     /// Adds a meeting or replaces the one with the same id.
     public func save(_ meeting: Meeting) {
@@ -91,15 +132,7 @@ public final class MeetingStore: ObservableObject {
         save(meeting)
     }
 
-    /// Names a speaker of the meeting; an empty name brings back the default one.
-    public func setSpeakerName(_ id: UUID, key: String, name: String) {
-        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard var meeting = meeting(id), meeting.speakerNames[key] != (name.isEmpty ? nil : name) else { return }
-        meeting.speakerNames[key] = name.isEmpty ? nil : name
-        save(meeting)
-    }
-
-    /// The user's name for the segment's speaker, else "Me", "Them" or "Them 2".
+    /// The name of the segment's speaker when it has one, else "Me", "Person 1" for a voice told apart, or "Them".
     public func displayName(_ segment: MeetingSegment, in meeting: Meeting) -> String {
         meeting.displayName(segment)
     }
@@ -160,11 +193,14 @@ public final class MeetingStore: ObservableObject {
     private func runCompaction() async {
         while !Task.isCancelled, let next = nextWaveTrack() {
             let id = next.0, track = next.1
-            let task = Task { [weak self] () -> Void in await self?.compact(track, of: id) }
+            let task = Task { [weak self] () -> Void in
+                await self?.compact(track, of: id)
+                // Cleared before the task ends, so whoever awaits it finds the meeting free when it resumes.
+                self?.compacting = nil
+                self?.work[id] = nil
+            }
             compacting = (id, task)
             await task.value
-            compacting = nil
-            work[id] = nil
         }
     }
 
@@ -205,13 +241,30 @@ public final class MeetingStore: ObservableObject {
         try? FileManager.default.removeItem(at: source)
     }
 
-    private func write() {
+    /// Replaces every meeting at once.
+    func replace(_ all: [Meeting]) {
+        guard loaded, all != meetings else { return }
+        meetings = all
+        write()
+    }
+
+    func savePeople(_ all: [Person]) {
+        load()
+        let all = all.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        guard loaded, all != people else { return }
+        people = all
+        write(people, to: peopleURL, name: "people")
+    }
+
+    private func write() { write(meetings, to: url, name: "meetings") }
+
+    private func write<Item: Encodable>(_ items: [Item], to file: URL, name: String) {
         do {
-            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true,
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true,
                                                     attributes: [.posixPermissions: 0o700])
-            try JSONEncoder().encode(meetings).write(to: url, options: [.atomic])
-            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+            try JSONEncoder().encode(items).write(to: file, options: [.atomic])
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
             error = nil
-        } catch { self.error = "The meetings could not be saved: " + error.localizedDescription }
+        } catch { self.error = "The \(name) could not be saved: " + error.localizedDescription }
     }
 }

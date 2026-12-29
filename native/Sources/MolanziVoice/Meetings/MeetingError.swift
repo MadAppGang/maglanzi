@@ -6,7 +6,7 @@ public enum MeetingError: LocalizedError, Equatable {
     case alreadyRecording, calendarDenied, recordingMissing
     case transcriptionFailed(String)
     case streamingModel(String), speakersUnsupported, busy
-    case noTextModel, nothingToSummarize, summaryUnreadable, compactionFailed
+    case noTextModel, nothingToSummarize, summaryUnreadable, compactionFailed, voicesUnreadable
 
     public var errorDescription: String? {
         switch self {
@@ -25,6 +25,7 @@ public enum MeetingError: LocalizedError, Equatable {
         case .speakersUnsupported:
             return "This speech model cannot tell speakers apart. Choose an ElevenLabs or Deepgram model."
         case .compactionFailed: return "The recording could not be converted to compact audio."
+        case .voicesUnreadable: return "The voices of this meeting could not be compared with the people you know."
         case .busy: return "Molanzi is already working on this meeting."
         case .noTextModel: return "This dictation has no text model. Choose one to write summaries."
         case .nothingToSummarize: return "This meeting has no transcript to summarize."

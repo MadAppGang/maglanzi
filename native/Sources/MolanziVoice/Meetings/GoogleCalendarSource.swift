@@ -165,15 +165,18 @@ public enum GoogleCalendarAPI {
                   let (start, allDay) = time(item["start"]), let (end, _) = time(item["end"]) else { return nil }
             let people = item["attendees"] as? [[String: Any]] ?? []
             if people.contains(where: { $0["self"] as? Bool == true && $0["responseStatus"] as? String == "declined" }) { return nil }
-            let attendees = people.filter { $0["resource"] as? Bool != true }.compactMap { person in
-                (person["displayName"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? person["email"] as? String
+            let attendees = people.filter { $0["resource"] as? Bool != true }.compactMap { person -> (name: String, email: String)? in
+                let email = person["email"] as? String
+                guard let name = (person["displayName"] as? String).flatMap({ $0.isEmpty ? nil : $0 }) ?? email else { return nil }
+                return (name, email ?? "")
             }
             let entries = ((item["conferenceData"] as? [String: Any])?["entryPoints"] as? [[String: Any]] ?? [])
                 .filter { $0["entryPointType"] as? String == "video" }.compactMap { $0["uri"] as? String }
             let link = JoinLink.find(in: [item["hangoutLink"] as? String] + entries
                                      + [item["location"] as? String, item["description"] as? String])
             return CalendarEvent(id: id + "@" + String(Int(start.timeIntervalSince1970)), title: item["summary"] as? String ?? "",
-                                 start: start, end: end, isAllDay: allDay, attendees: attendees, joinURL: link?.url,
+                                 start: start, end: end, isAllDay: allDay, attendees: attendees.map(\.name),
+                                 attendeeEmails: attendees.map(\.email), joinURL: link?.url,
                                  calendarID: calendarID, calendarName: calendarName, accountName: accountName)
         }
     }

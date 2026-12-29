@@ -9,13 +9,15 @@ public struct CalendarEvent: Codable, Equatable, Identifiable, Sendable {
     public var isAllDay: Bool
     /// Names, or addresses when a name is unknown.
     public var attendees: [String]
+    /// The address of each attendee, in the same order; empty when unknown. nil in events saved without addresses.
+    public var attendeeEmails: [String]?
     public var joinURL: URL?
     public var calendarID: String
     public var calendarName: String
     /// The account the calendar belongs to, such as a Google address.
     public var accountName: String
 
-    public init(id: String, title: String, start: Date, end: Date, isAllDay: Bool = false, attendees: [String] = [], joinURL: URL? = nil,
+    public init(id: String, title: String, start: Date, end: Date, isAllDay: Bool = false, attendees: [String] = [], attendeeEmails: [String]? = nil, joinURL: URL? = nil,
                 calendarID: String = "", calendarName: String = "", accountName: String = "") {
         self.id = id
         self.title = title
@@ -23,6 +25,7 @@ public struct CalendarEvent: Codable, Equatable, Identifiable, Sendable {
         self.end = end
         self.isAllDay = isAllDay
         self.attendees = attendees
+        self.attendeeEmails = attendeeEmails
         self.joinURL = joinURL
         self.calendarID = calendarID
         self.calendarName = calendarName
@@ -118,6 +121,13 @@ public enum MeetingMatcher {
         }
         let upcoming = timed.filter { $0.start > now && $0.start.timeIntervalSince(now) <= lead }
         return upcoming.max { rank($0, $1, newer: false) }
+    }
+
+    /// The event of a call joined right after leaving another: a different meeting when there is one,
+    /// also while the slot of the last one still runs.
+    public static func event(at now: Date, in events: [CalendarEvent], after last: CalendarEvent?) -> CalendarEvent? {
+        let next = event(at: now, in: events.filter { $0.id != last?.id && $0.isMeetingLike })
+        return next ?? event(at: now, in: events)
     }
 
     /// Whether `a` ranks below `b`: meeting-like events first, then by start.

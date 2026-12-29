@@ -51,12 +51,13 @@ public final class MacCalendarSource: CalendarSource {
 
     private static func event(_ event: EKEvent) -> CalendarEvent {
         let attendees = (event.attendees ?? []).map { participant in
-            participant.name ?? participant.url.absoluteString.replacingOccurrences(of: "mailto:", with: "")
+            let address = participant.url.absoluteString.replacingOccurrences(of: "mailto:", with: "")
+            return (name: participant.name ?? address, email: EmailAddress.normalized(address) ?? "")
         }
         let link = JoinLink.find(in: [event.url?.absoluteString, event.location, event.notes])
         return CalendarEvent(id: (event.eventIdentifier ?? UUID().uuidString) + "@" + String(Int(event.startDate.timeIntervalSince1970)),
                              title: event.title ?? "", start: event.startDate, end: event.endDate, isAllDay: event.isAllDay,
-                             attendees: attendees, joinURL: link?.url, calendarID: event.calendar?.calendarIdentifier ?? "",
+                             attendees: attendees.map(\.name), attendeeEmails: attendees.map(\.email), joinURL: link?.url, calendarID: event.calendar?.calendarIdentifier ?? "",
                              calendarName: event.calendar?.title ?? "", accountName: event.calendar?.source?.title ?? "")
     }
 }
@@ -163,8 +164,8 @@ public final class MeetingCalendars: ObservableObject {
         await refresh()
     }
 
-    /// The event a meeting starting now belongs to, if any.
-    public func event(at now: Date = Date()) async -> CalendarEvent? {
+    /// The event a meeting starting now belongs to, if any; `last` is the one of the call just left for it.
+    public func event(at now: Date = Date(), after last: CalendarEvent? = nil) async -> CalendarEvent? {
         guard enabled else { return nil }
         var events: [CalendarEvent] = []
         if useMac, source.access == .granted {
@@ -174,6 +175,6 @@ public final class MeetingCalendars: ObservableObject {
         if let google {
             events += await google.events(from: now, to: now + MeetingMatcher.lead, calendars: chosen)
         }
-        return MeetingMatcher.event(at: now, in: events)
+        return MeetingMatcher.event(at: now, in: events, after: last)
     }
 }

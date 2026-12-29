@@ -19,7 +19,7 @@ public struct MeetingApp: Codable, Equatable, Hashable, Identifiable, Sendable {
     public static let browsers: Set<String> = [
         "com.google.Chrome", "com.google.Chrome.beta", "com.google.Chrome.canary", "com.apple.Safari", "com.apple.SafariTechnologyPreview",
         "company.thebrowser.Browser", "company.thebrowser.dia", "org.mozilla.firefox", "com.microsoft.edgemac", "com.brave.Browser",
-        "com.vivaldi.Vivaldi", "com.operasoftware.Opera", "org.chromium.Chromium"
+        "com.vivaldi.Vivaldi", "com.operasoftware.Opera", "org.chromium.Chromium", "at.studio.AsideBrowser"
     ]
 
     /// Apps whose running alone makes a busy microphone count as a meeting when processes cannot be told apart.

@@ -24,6 +24,7 @@ if [[ "$signing_identity" == auto ]]; then
             ;;
     esac
 fi
+voice_model="$("$root/tools/fetch-voice-model.sh")"
 swift build --package-path "$root/native" -c "$configuration"
 bin_dir="$(swift build --package-path "$root/native" -c "$configuration" --show-bin-path)"
 # Moving or overwriting a running app can cut off its microphone, so the output path can be changed.
@@ -44,7 +45,11 @@ done
 install_name_tool -add_rpath @executable_path/../Frameworks "$app/Contents/MacOS/Molanzi"
 rm -rf "$app/Contents/Resources/Licenses"
 mkdir -p "$app/Contents/Resources/Licenses"
-cp "$root"/native/Sources/TranscribeCpp/LICENSE* "$root"/native/Sources/LocalText/LICENSE* "$app/Contents/Resources/Licenses/"
+cp "$root"/native/Sources/TranscribeCpp/LICENSE* "$root"/native/Sources/LocalText/LICENSE* "$root"/native/Resources/Licenses/LICENSE* \
+    "$app/Contents/Resources/Licenses/"
+# Recognizes people by voice.
+rm -rf "$app/Contents/Resources/VoiceModel.mlmodelc"
+xcrun coremlcompiler compile "$voice_model" "$app/Contents/Resources" >/dev/null
 rm -rf "$app/Contents/Resources/Molanzi_MolanziCore.bundle"
 cp "$root/native/Resources/Info.plist" "$app/Contents/Info.plist"
 iconset="$(mktemp -d)/AppIcon.iconset"

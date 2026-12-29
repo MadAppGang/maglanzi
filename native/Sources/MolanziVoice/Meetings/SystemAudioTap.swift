@@ -110,6 +110,8 @@ final class TapAudioReader {
     private var converterRate: Double = 0
     private var measuredFrames = 0
     private var measureStart: Double?
+    /// The rate the last count pointed to, when it was not the current one.
+    private var suspectedRate: Double?
 
     init(sampleRate: Double, sampleFormat: SampleFormat = .float32) {
         self.sampleRate = sampleRate > 0 ? sampleRate : 48_000
@@ -120,6 +122,7 @@ final class TapAudioReader {
     func setSampleRate(_ rate: Double) {
         guard rate > 0, rate != sampleRate else { return }
         sampleRate = rate
+        suspectedRate = nil
         measureStart = nil
         measuredFrames = 0
     }
@@ -158,7 +161,8 @@ final class TapAudioReader {
         return samples
     }
 
-    /// Counts frames against the host clock and moves to the nearest common rate when the two disagree by more than 10%.
+    /// Counts frames against the host clock and moves to the common rate that the count fits.
+    /// 44.1 and 48 kHz are only 9% apart, so a small difference counts too, once two counts in a row agree on it.
     /// `seconds` is the cycle's host time.
     func measure(frames: Int, at seconds: Double) {
         guard let start = measureStart else { measureStart = seconds; measuredFrames = 0; return }
@@ -166,9 +170,12 @@ final class TapAudioReader {
         let elapsed = seconds - start
         guard elapsed >= Self.checkSeconds else { return }
         let measured = Double(measuredFrames) / elapsed
-        if abs(measured - sampleRate) / sampleRate > 0.1,
-           let nearest = Self.commonRates.min(by: { abs($0 - measured) < abs($1 - measured) }) {
+        if let nearest = Self.commonRates.min(by: { abs($0 - measured) < abs($1 - measured) }), nearest != sampleRate,
+           abs(measured - sampleRate) / sampleRate > 0.1 || (abs(measured - nearest) / nearest < 0.02 && suspectedRate == nearest) {
             sampleRate = nearest
+            suspectedRate = nil
+        } else {
+            suspectedRate = Self.commonRates.first { $0 != sampleRate && abs(measured - $0) / $0 < 0.02 }
         }
         measureStart = seconds
         measuredFrames = 0

@@ -71,4 +71,15 @@ final class MeetingCalendarTests: XCTestCase {
         XCTAssertEqual(Meeting.title(event: event(" ", from: 0, to: 1), app: MeetingApp(id: "us.zoom.xos", name: "zoom.us")), "Meeting in zoom.us")
         XCTAssertEqual(Meeting.title(event: nil, app: nil), "Meeting")
     }
+
+    func testTheNextCallIsADifferentMeeting() {
+        let last = event("last", from: -1_800, to: 1_800, attendees: ["A"])
+        // Joined two minutes early, while the last meeting's slot still runs.
+        let next = event("next", from: 120, to: 3_600, attendees: ["B"])
+        let block = event("block", from: -7_200, to: 7_200)
+        XCTAssertEqual(MeetingMatcher.event(at: now, in: [last, next, block], after: last)?.id, "next")
+        // Without another meeting it is the same one joined again.
+        XCTAssertEqual(MeetingMatcher.event(at: now, in: [last, block], after: last)?.id, "last")
+        XCTAssertEqual(MeetingMatcher.event(at: now, in: [last, next], after: nil)?.id, "last")
+    }
 }

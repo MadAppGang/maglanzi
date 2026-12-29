@@ -232,7 +232,10 @@ extension MeetingStore {
 
     func summarize(_ id: UUID, generator: MeetingTextGenerating) async throws {
         try await perform(id, .summarizing) { [weak self] in
-            guard let self, let meeting = self.meeting(id) else { return }
+            guard let self, var meeting = self.meeting(id) else { return }
+            // The model should know the invited people by the names in the transcript.
+            let invited = self.invitees(meeting.event).map(\.name)
+            meeting.event?.attendees = invited
             let summary = try await MeetingSummarizer.summarize(meeting, generator: generator) { [weak self] done, total in
                 self?.report(id, .summarizing, done: done, total: total)
             }

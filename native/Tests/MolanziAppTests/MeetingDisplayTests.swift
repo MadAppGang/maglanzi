@@ -1,3 +1,4 @@
+import AVFoundation
 import XCTest
 import MolanziCore
 import MolanziVoice
@@ -12,6 +13,26 @@ final class MeetingDisplayTests: XCTestCase {
         XCTAssertEqual(MeetingCenter.clock(-3), "0:00")
     }
 
+    func testRecordingCardShowsFreshLiveTextOrTheLastPieces() {
+        let now = Date()
+        var meeting = Meeting(title: "Call", start: now - 60)
+        meeting.segments = [MeetingSegment(start: 0, end: 5, speaker: .me, text: "hello"),
+                            MeetingSegment(start: 5, end: 10, speaker: .them, text: "hi [noise] there"),
+                            MeetingSegment(start: 10, end: 15, speaker: .them, text: "how are you"),
+                            MeetingSegment(start: 15, end: 20, speaker: .me, text: "[music]")]
+        // Without live text, consecutive pieces of one side join and annotations go.
+        XCTAssertEqual(MeetingPromptView.recentLines(meeting, live: [:], now: now),
+                       [.init(speaker: .me, text: "hello"), .init(speaker: .them, text: "hi there how are you")])
+
+        let live: [MeetingSpeaker: MeetingLiveText] = [.them: MeetingLiveText(text: "live words", at: now - 1),
+                                                        .me: MeetingLiveText(text: "older words", at: now - 3)]
+        XCTAssertEqual(MeetingPromptView.recentLines(meeting, live: live, now: now),
+                       [.init(speaker: .me, text: "older words"), .init(speaker: .them, text: "live words")])
+
+        // A live connection that went quiet gives way to the transcribed pieces.
+        XCTAssertEqual(MeetingPromptView.recentLines(meeting, live: live, now: now + 30).last?.text, "hi there how are you")
+    }
+
     func testWorkLabelsSayWhatIsHappening() {
         XCTAssertEqual(MeetingCenter.label(MeetingWork(kind: .transcribing, done: 120, total: 640)), "Transcribing · 120 of 640")
         XCTAssertEqual(MeetingCenter.label(MeetingWork(kind: .transcribing, done: 0, total: 0)), "Transcribing…")
@@ -20,6 +41,38 @@ final class MeetingDisplayTests: XCTestCase {
         XCTAssertEqual(MeetingCenter.label(MeetingWork(kind: .compressing, done: 0, total: 0)), "Compressing audio…")
         XCTAssertNil(MeetingCenter.fraction(MeetingWork(kind: .summarizing, done: 0, total: 0)))
         XCTAssertEqual(MeetingCenter.fraction(MeetingWork(kind: .transcribing, done: 1, total: 4)), 0.25)
+    }
+
+    func testOnlyMeetingsWithAnotherSideAndACapableModelAreIdentified() {
+        let able = DictationPreset(speechProvider: .elevenLabs, speechModel: "scribe_v3_live")
+        let track = MeetingAudioTrack(speaker: .them, fileName: "x-them.wav", offset: 0)
+        let them = MeetingSegment(start: 0, end: 1, speaker: .them, text: "hi"), me = MeetingSegment(start: 0, end: 1, speaker: .me, text: "hi")
+        let call = Meeting(title: "Call", start: Date(), segments: [them], audio: [track])
+        XCTAssertTrue(MeetingCenter.identifies(call, preset: able, enabled: true))
+        XCTAssertFalse(MeetingCenter.identifies(call, preset: able, enabled: false))
+        XCTAssertFalse(MeetingCenter.identifies(call, preset: DictationPreset(speechProvider: .local, speechModel: "whisper"), enabled: true))
+        XCTAssertFalse(MeetingCenter.identifies(Meeting(title: "Call", start: Date(), segments: [me], audio: [track]), preset: able, enabled: true))
+        XCTAssertFalse(MeetingCenter.identifies(Meeting(title: "Call", start: Date(), segments: [them]), preset: able, enabled: true))
+    }
+
+    func testInvitedPeopleAreNotOfferedTwice() {
+        XCTAssertEqual(MeetingCenter.otherPeople([Person(name: "Ann"), Person(name: "Bob")], invited: [.init(name: "ann", emails: [])]).map(\.name), ["Bob"])
+    }
+
+    func testTypingFindsPeopleByNameOrAddress() {
+        let people: [MeetingStore.Invitee] = [.init(name: "Ann Lee", emails: ["al@home.com"]), .init(name: "Zoë", emails: []), .init(name: "bob@x.com", emails: ["bob@x.com"])]
+        func found(_ query: String) -> [String] { MeetingCenter.matching(query, people).map(\.name) }
+        XCTAssertEqual(found(""), ["Ann Lee", "Zoë", "bob@x.com"])
+        XCTAssertEqual(found("lee an"), ["Ann Lee"])
+        XCTAssertEqual(found("HOME"), ["Ann Lee"])
+        XCTAssertEqual(found("zoe"), ["Zoë"])
+        XCTAssertEqual(found("carl"), [])
+    }
+
+    func testFragmentsStartWithTheClickedOneThenTheLongest() {
+        let segments = [(0.0, 1.0, 1), (1, 9, 2), (9, 11, 1), (11, 16, 1)].map { MeetingSegment(start: $0.0, end: $0.1, speaker: .them, text: "", voice: $0.2) }
+        let meeting = Meeting(title: "", start: Date(), segments: segments)
+        XCTAssertEqual(MeetingCenter.fragments(segments[0], in: meeting).map(\.start), [0, 11, 9])
     }
 
     func testSummaryChoicesNeedATextModelAndSkipDuplicates() {
@@ -105,5 +158,61 @@ final class MeetingDisplayTests: XCTestCase {
         let center = MeetingCenter(store: MeetingStore(url: url), defaults: defaults)
         center.summaryPreset = nil
         XCTAssertNil(defaults.data(forKey: MeetingCenter.summaryPresetKey))
+    }
+
+    func testLinesHeard() {
+        let segments = [MeetingSegment(start: 0, end: 5, speaker: .me, text: "a"), MeetingSegment(start: 3, end: 6, speaker: .them, text: "b"),
+                        MeetingSegment(start: 8, end: 9, speaker: .me, text: "c")]
+        XCTAssertEqual(MeetingAudioPlayer.lines(at: 1, in: segments, target: .meeting), [0])
+        XCTAssertEqual(MeetingAudioPlayer.lines(at: 4, in: segments, target: .meeting), [0, 1])
+        XCTAssertEqual(MeetingAudioPlayer.lines(at: 7, in: segments, target: .meeting), [])
+        XCTAssertEqual(MeetingAudioPlayer.lines(at: 4, in: segments, target: .fragment(segments[1])), [1])
+    }
+
+    /// Plays silence on this Mac's output. Run with MOLANZI_PLAYBACK=1.
+    @MainActor func testPlaysFragmentsAndTheMeeting() async throws {
+        guard ProcessInfo.processInfo.environment["MOLANZI_PLAYBACK"] == "1" else { throw XCTSkip("Set MOLANZI_PLAYBACK=1") }
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = MeetingStore(url: folder.appendingPathComponent("meetings.json"))
+        let segments = [MeetingSegment(start: 2, end: 2.6, speaker: .me, text: "a"), MeetingSegment(start: 4, end: 9, speaker: .them, text: "b")]
+        let meeting = Meeting(title: "Call", start: Date(), end: Date(), segments: segments, audio: [
+            MeetingAudioTrack(speaker: .me, fileName: "me.wav", offset: 0), MeetingAudioTrack(speaker: .them, fileName: "them.wav", offset: 0.5)])
+        for track in meeting.audio {
+            let url = store.audioURL(track)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1))
+            let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 160_000))
+            buffer.frameLength = 160_000
+            try AVAudioFile(forWriting: url, settings: format.settings).write(from: buffer)
+        }
+        let player = MeetingAudioPlayer()
+        // The first sound of a process waits for the audio device.
+        let clicked = Date()
+        player.play(segments[0], of: meeting, store: store)
+        XCTAssertLessThan(Date().timeIntervalSince(clicked), 0.05, "a click never waits for the recording")
+        while !player.playing, Date().timeIntervalSince(clicked) < 10 { try await Task.sleep(for: .milliseconds(10)) }
+        print("PLAYBACK first sound after", Date().timeIntervalSince(clicked))
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertTrue(player.plays(segments[0], of: meeting.id))
+        XCTAssertEqual(player.lines, [0])
+        try await Task.sleep(for: .milliseconds(800))
+        XCTAssertFalse(player.playing, "a fragment ends by itself")
+
+        // Of several quick clicks only the last one plays.
+        for segment in [segments[0], segments[1], segments[0], segments[1]] { player.play(segment, of: meeting, store: store) }
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertTrue(player.plays(segments[1], of: meeting.id))
+        XCTAssertEqual(player.clock.position, 4.4, accuracy: 0.35)
+        player.toggle(meeting, store: store)
+        XCTAssertFalse(player.playing)
+        player.play(meeting, store: store, at: 8)
+        try await Task.sleep(for: .milliseconds(400))
+        XCTAssertTrue(player.playing)
+        XCTAssertFalse(player.playsFragment)
+        XCTAssertEqual(player.duration, 10.5, accuracy: 0.1)
+        player.close()
+        XCTAssertFalse(player.playing)
+        XCTAssertFalse(player.isCurrent(meeting.id))
     }
 }

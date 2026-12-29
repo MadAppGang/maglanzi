@@ -80,6 +80,7 @@ final class GoogleCalendarAPITests: XCTestCase {
         let sync = events[0]
         XCTAssertEqual(sync.start, ISO8601DateFormatter().date(from: "2026-12-05T23:00:00Z"))
         XCTAssertEqual(sync.attendees, ["me@x.com", "Ann", "bob@x.com"])
+        XCTAssertEqual(sync.attendeeEmails, ["me@x.com", "ann@x.com", "bob@x.com"])
         XCTAssertEqual(sync.joinURL?.absoluteString, "https://meet.google.com/abc-defg-hij")
         XCTAssertEqual(sync.calendarID, "google:me@x.com/p")
         XCTAssertEqual(sync.accountName, "me@x.com")

@@ -128,6 +128,20 @@ final class WaveFileWriter {
         try handle.write(contentsOf: little(UInt32(bytes)))
     }
 
+    /// Writes the sizes into the header of a file whose writer never closed it. Returns the audio bytes it holds.
+    static func repair(_ url: URL) throws -> Int {
+        let handle = try FileHandle(forUpdating: url)
+        defer { try? handle.close() }
+        let size = Int(try handle.seekToEnd())
+        let bytes = max(0, size - headerSize)
+        func little(_ value: UInt32) -> Data { withUnsafeBytes(of: value.littleEndian) { Data($0) } }
+        try handle.seek(toOffset: 4)
+        try handle.write(contentsOf: little(UInt32(36 + bytes)))
+        try handle.seek(toOffset: 40)
+        try handle.write(contentsOf: little(UInt32(bytes)))
+        return bytes
+    }
+
     /// The PCM of a file this writer made.
     static func pcm(_ url: URL) throws -> Data {
         Data(try Data(contentsOf: url).dropFirst(headerSize))

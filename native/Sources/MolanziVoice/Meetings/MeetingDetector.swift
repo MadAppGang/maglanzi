@@ -6,10 +6,13 @@ public struct MeetingPresence: Equatable, Sendable {
     /// nil when it cannot be told apart from Molanzi's own recording.
     public var usesMicrophone: Bool?
     public var isRunning: Bool
+    /// Another app that hosts calls and uses the microphone right now.
+    public var otherCall: MeetingApp?
 
-    public init(usesMicrophone: Bool?, isRunning: Bool) {
+    public init(usesMicrophone: Bool?, isRunning: Bool, otherCall: MeetingApp? = nil) {
         self.usesMicrophone = usesMicrophone
         self.isRunning = isRunning
+        self.otherCall = otherCall
     }
 }
 
@@ -155,7 +158,13 @@ public final class MeetingDetector: ObservableObject {
     public func presence(of app: MeetingApp?) -> MeetingPresence {
         guard let app else { return MeetingPresence(usesMicrophone: nil, isRunning: true) }
         let running = NSWorkspace.shared.runningApplications.contains { Self.app(of: $0)?.id == app.id }
-        return MeetingPresence(usesMicrophone: perProcess ? microphoneApps.contains(app) : nil, isRunning: running)
+        return MeetingPresence(usesMicrophone: perProcess ? microphoneApps.contains { $0.id == app.id } : nil, isRunning: running,
+                               otherCall: perProcess ? callApp(except: app.id) : nil)
+    }
+
+    /// The app that seems to host a call right now: one the user wants offers for, using the microphone.
+    public func callApp(except id: String? = nil) -> MeetingApp? {
+        microphoneApps.first { app in app.id != id && listenedApps.contains { $0.id == app.id } }
     }
 
     private func send(_ input: MeetingDetectionMachine.Input) {
