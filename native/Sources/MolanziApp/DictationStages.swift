@@ -87,7 +87,7 @@ struct DictationStages: View {
             }
             .padding(10).background(Palette.raised.opacity(0.4), in: RoundedRectangle(cornerRadius: 8))
             TraceGrowth(steps: steps)
-            ForEach(steps.filter { $0.kind == .failed || $0.kind == .fallback }) { step in stage(step) }
+            ForEach(steps.filter { $0.isWarning }) { step in stage(step) }
             DisclosureGroup("Full log") {
                 VStack(alignment: .leading, spacing: 10) {
                     ForEach(visible) { step in stage(step) }
@@ -110,14 +110,14 @@ struct DictationStages: View {
 
     private static let meaning = [
         "Transcript": "Transcript after release", "First correction": "First corrected word after release",
-        "Total": "Total after release"
+        "Total": "Total after release", "Screen": "Reading and describing the window you dictated into, from the start of recording"
     ]
 
     private var delays: some View {
         let value = DictationDelays(steps)
         let items: [(String, Double?)] = [
             ("Connect", value.connect), ("First words", value.firstWords), ("Transcript", value.transcriptAfterRelease),
-            ("First correction", value.firstCorrection), ("Correction", value.correction), ("Total", value.total)
+            ("Screen", value.screen), ("First correction", value.firstCorrection), ("Correction", value.correction), ("Total", value.total)
         ]
         return HStack(spacing: 6) {
             ForEach(items.filter { $0.1 != nil }, id: \.0) { item in
@@ -137,7 +137,8 @@ struct DictationStages: View {
             Text(String(format: "%6.2f s", step.at)).font(.system(size: 11).monospacedDigit()).foregroundStyle(.secondary)
                 .frame(width: 58, alignment: .trailing)
             VStack(alignment: .leading, spacing: 3) {
-                Text(step.title).font(.caption.weight(.semibold)).foregroundStyle(step.kind == .failed ? Color.orange : Palette.accent)
+                Text(step.title).font(.caption.weight(.semibold))
+                    .foregroundStyle(step.kind == .failed || step.kind == .screenSkipped ? Color.orange : Palette.accent)
                 if !step.text.isEmpty {
                     LongText(text: step.text)
                 }
@@ -176,6 +177,8 @@ private struct LongText: View {
 
 extension DictationStep {
     var isPartial: Bool { kind == .hearing || kind == .correcting || kind == .draft }
+    /// Shown outside the log, since something did not go as set up.
+    var isWarning: Bool { [.failed, .fallback, .microphone, .screenSkipped].contains(kind) }
     var title: String {
         switch kind {
         case .recording: return "Recording requested"
@@ -185,6 +188,7 @@ extension DictationStep {
         case .sentAudio: return "Speech request"
         case .transcript: return "Transcript"
         case .fallback: return "Live transcription failed, used the finished recording"
+        case .microphone: return "Chosen microphone not connected, used the system default"
         case .sentInstructions: return "Instructions sent to the text model"
         case .sentText: return "Text sent to the text model"
         case .correcting: return "Correction so far"
@@ -193,6 +197,9 @@ extension DictationStep {
         case .usage: return "Usage"
         case .failed: return "Failed"
         case .delivered: return "Delivered"
+        case .screen: return "Text on screen"
+        case .screenDescription: return "Screen description"
+        case .screenSkipped: return "Screen context not used"
         }
     }
 }

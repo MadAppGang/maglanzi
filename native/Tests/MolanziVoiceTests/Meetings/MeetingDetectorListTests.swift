@@ -81,4 +81,20 @@ final class MeetingCalendarSwitchTests: XCTestCase {
         XCTAssertNil(none)
         XCTAssertFalse(MeetingCalendars(source: Source(), defaults: defaults).enabled)
     }
+
+    func testRemovedMacCalendarsAreNeitherListedNorRead() async {
+        let suite = "meeting-calendars-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let calendars = MeetingCalendars(source: Source(), defaults: defaults)
+        calendars.useMac = false
+        await calendars.refresh()
+        let none = await calendars.event()
+        XCTAssertNil(none)
+        XCTAssertFalse(MeetingCalendars(source: Source(), defaults: defaults).useMac)
+        await calendars.requestAccess()
+        XCTAssertTrue(calendars.useMac)
+        let event = await calendars.event()
+        XCTAssertEqual(event?.title, "Sync")
+    }
 }

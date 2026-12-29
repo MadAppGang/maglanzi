@@ -102,14 +102,17 @@ public struct Meeting: Codable, Equatable, Identifiable, Sendable {
     /// Something the user should know about the transcript, such as a missing channel.
     public var warning: String?
     public var summary: MeetingSummary?
-    /// Names the user gave to speakers, by `MeetingSegment.speakerKey`.
+    /// Names of speakers, given by the user or found by their voice, by `MeetingSegment.speakerKey`.
     public var speakerNames: [String: String]
+    /// The voices told apart on the other side, by `MeetingSegment.speakerKey`; one with too little speech is missing.
+    public var voices: [String: MeetingVoice]
     /// The user renamed the meeting, so a summary leaves the title alone.
     public var titleEdited: Bool
 
     public init(id: UUID = UUID(), title: String, start: Date, end: Date? = nil, app: MeetingApp? = nil, event: CalendarEvent? = nil,
                 segments: [MeetingSegment] = [], note: String? = nil, audio: [MeetingAudioTrack] = [], speechModel: String = "",
-                warning: String? = nil, summary: MeetingSummary? = nil, speakerNames: [String: String] = [:], titleEdited: Bool = false) {
+                warning: String? = nil, summary: MeetingSummary? = nil, speakerNames: [String: String] = [:], voices: [String: MeetingVoice] = [:],
+                titleEdited: Bool = false) {
         self.id = id
         self.title = title
         self.start = start
@@ -123,11 +126,12 @@ public struct Meeting: Codable, Equatable, Identifiable, Sendable {
         self.warning = warning
         self.summary = summary
         self.speakerNames = speakerNames
+        self.voices = voices
         self.titleEdited = titleEdited
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, title, start, end, app, event, segments, note, audio, speechModel, warning, summary, speakerNames, titleEdited
+        case id, title, start, end, app, event, segments, note, audio, speechModel, warning, summary, speakerNames, voices, titleEdited
     }
 
     /// Meetings saved before a field existed read it as its default.
@@ -146,6 +150,7 @@ public struct Meeting: Codable, Equatable, Identifiable, Sendable {
         warning = try values.decodeIfPresent(String.self, forKey: .warning)
         summary = try? values.decodeIfPresent(MeetingSummary.self, forKey: .summary)
         speakerNames = try values.decodeIfPresent([String: String].self, forKey: .speakerNames) ?? [:]
+        voices = try values.decodeIfPresent([String: MeetingVoice].self, forKey: .voices) ?? [:]
         titleEdited = try values.decodeIfPresent(Bool.self, forKey: .titleEdited) ?? false
     }
 
@@ -155,11 +160,10 @@ public struct Meeting: Codable, Equatable, Identifiable, Sendable {
         return app.map { "Meeting in " + $0.name } ?? "Meeting"
     }
 
-    /// The name shown for a segment's speaker: the user's name for it, else "Me", "Them" or "Them 2".
+    /// The name shown for a segment's speaker: its name when it has one, else "Me", "Person 1" for a voice told apart, or "Them".
     public func displayName(_ segment: MeetingSegment) -> String {
         if let name = speakerNames[segment.speakerKey]?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty { return name }
-        let base = segment.speaker == .me ? "Me" : "Them"
-        guard let voice = segment.voice, voice > 1 else { return base }
-        return base + " " + String(voice)
+        if segment.speaker == .me { return "Me" }
+        return segment.voice.map { "Person " + String($0) } ?? "Them"
     }
 }

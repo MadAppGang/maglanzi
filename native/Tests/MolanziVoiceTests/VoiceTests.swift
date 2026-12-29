@@ -174,6 +174,17 @@ final class VoiceTests: XCTestCase {
         XCTAssertNil(LocalEngine.language(["en", "uk"], supported: ["en", "uk"]))
     }
 
+    func testTranslationIsTheLastCleanupInstruction() throws {
+        var preset = DictationPreset(textProvider: .openAI, textModel: "m", translateTo: "en")
+        let instructions = UnifiedVoiceBackend.cleanupInstructions(preset)
+        XCTAssertTrue(instructions.hasSuffix("Return only the English text."))
+        XCTAssertFalse(instructions.contains("Keep the language"))
+        XCTAssertEqual(try JSONDecoder().decode(DictationPreset.self, from: JSONEncoder().encode(preset)), preset)
+        preset.translateTo = nil
+        XCTAssertFalse(UnifiedVoiceBackend.cleanupInstructions(preset).contains("translate"))
+        XCTAssertFalse(String(decoding: try JSONEncoder().encode(preset), as: UTF8.self).contains("translateTo"))
+    }
+
     func testDeepgramReceivesEveryTermOnce() {
         let preset = DictationPreset(speechProvider: .deepgram, speechModel: "nova-3-general", dictionary: ["Vibe Key", "C++"])
         let url = UnifiedVoiceBackend.deepgramURL(URL(string: "https://api.deepgram.com/v1/listen?model=nova-3-general")!, preset)

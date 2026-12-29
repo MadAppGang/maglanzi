@@ -9,6 +9,7 @@ final class MeetingCenter: ObservableObject {
     static let offersKey = "meetingOffersDisabled"
     static let presetKey = "meetingPreset"
     static let summaryPresetKey = "meetingSummaryPreset"
+    static let speakersNotIdentifiedKey = "meetingSpeakersNotIdentified"
 
     let detector: MeetingDetector
     let recorder: MeetingRecorder
@@ -33,29 +34,43 @@ final class MeetingCenter: ObservableObject {
             } else { defaults.removeObject(forKey: Self.summaryPresetKey) }
         }
     }
+    /// Tells the voices of every finished meeting apart when its speech model can.
+    @Published var identifiesSpeakers: Bool { didSet { defaults.set(!identifiesSpeakers, forKey: Self.speakersNotIdentifiedKey) } }
     @Published private(set) var error: String?
     /// What went wrong with a meeting's last transcription or summary, in plain words.
     @Published private(set) var failures: [UUID: String] = [:]
     private let defaults: UserDefaults
     private var subscriptions: Set<AnyCancellable> = []
 
-    init(store: MeetingStore, defaults: UserDefaults = .standard, calendarSource: CalendarSource? = nil) {
+    init(store: MeetingStore, defaults: UserDefaults = .standard, calendarSource: CalendarSource? = nil,
+         googleCalendars: GoogleCalendarSource? = nil) {
         self.defaults = defaults
+        // Tests that bring their own calendars get no Google sign-in.
+        let google = googleCalendars ?? (calendarSource == nil ? GoogleSignIn.calendarSource(defaults: defaults) : nil)
         let calendarSource = calendarSource ?? MacCalendarSource()
         self.store = store
         detector = MeetingDetector(defaults: defaults)
         recorder = MeetingRecorder(store: store, detector: detector)
-        calendars = MeetingCalendars(source: calendarSource, defaults: defaults)
+        calendars = MeetingCalendars(source: calendarSource,
+                                     google: google,
+                                     defaults: defaults)
         offers = !defaults.bool(forKey: Self.offersKey)
         let saved = defaults.data(forKey: Self.presetKey).flatMap { try? JSONDecoder().decode(DictationPreset.self, from: $0) }
         preset = saved ?? Self.defaultPreset
         summaryPreset = defaults.data(forKey: Self.summaryPresetKey).flatMap { try? JSONDecoder().decode(DictationPreset.self, from: $0) }
+        identifiesSpeakers = !defaults.bool(forKey: Self.speakersNotIdentifiedKey)
         // Changes of the parts reach the views that show the center.
         for publisher in [detector.objectWillChange.eraseToAnyPublisher(), recorder.objectWillChange.eraseToAnyPublisher(),
                           store.objectWillChange.eraseToAnyPublisher(), calendars.objectWillChange.eraseToAnyPublisher()] {
             publisher.receive(on: DispatchQueue.main).sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &subscriptions)
         }
         recorder.onFinish = { [weak self] meeting, _ in self?.finished(meeting) }
+        recorder.onNextCall = { [weak self] left, failure in
+            guard let self else { return }
+            if let failure {
+                self.error = "The next call is not recorded: " + failure.localizedDescription
+            } else { Task { await self.attachEvent(after: left.event) } }
+        }
     }
 
     /// The recommended local speech model, so that meetings stay on this Mac unless the user chooses otherwise.
@@ -65,6 +80,7 @@ final class MeetingCenter: ObservableObject {
 
     func start(monitor: DictationMonitor) {
         store.load()
+        Task { await store.refreshVoices() }
         if offers { detector.start() }
         // Our own dictation uses the microphone too; it is never a call.
         monitor.$progress.map { $0?.active == true }.removeDuplicates().receive(on: DispatchQueue.main)
@@ -77,26 +93,45 @@ final class MeetingCenter: ObservableObject {
         Task { await recorder.stop() }
     }
 
-    /// Starts recording, with the calendar event happening now when there is one.
+    /// Between asking to record and the recording running.
+    @Published private(set) var isStarting = false
+
+    /// Starts recording at once, then adds the calendar event happening now when there is one.
     func record(app: MeetingApp? = nil) {
-        guard !recorder.isRecording else { return }
+        guard !recorder.isRecording, !isStarting else { return }
         error = nil
+        isStarting = true
         Task {
-            let event = calendars.enabled && calendars.access == .granted ? await calendars.event() : nil
-            do { try await recorder.start(preset: transcriptionPreset, app: app, event: event) } catch {
+            // The app is what tells one call from the next, also when the user starts the recording from the window.
+            do { try await recorder.start(preset: transcriptionPreset, app: app ?? detector.callApp()) } catch {
                 self.error = error.localizedDescription
+                isStarting = false
+                return
             }
+            isStarting = false
+            await attachEvent()
         }
+    }
+
+    /// Looking up the event can wait on the network, so it never holds up the recording.
+    private func attachEvent(after last: CalendarEvent? = nil) async {
+        guard calendars.enabled, let id = recorder.meeting?.id, let event = await calendars.event(after: last),
+              recorder.meeting?.id == id else { return }
+        recorder.attach(event)
     }
 
     func finish() { Task { await recorder.stop() } }
 
-    func transcribeAgain(_ id: UUID, preset: DictationPreset, identifySpeakers: Bool = false) {
+    /// Ends the meeting and records the rest as a new one.
+    func nextCall() { Task { await recorder.nextCall() } }
+
+    /// Tells the people on the other side apart whenever the preset's provider can.
+    func transcribeAgain(_ id: UUID, preset: DictationPreset) {
         guard store.work[id] == nil else { return }
         failures[id] = nil
         var preset = preset
         preset.textProvider = nil
-        Task { await run(id) { try await self.store.transcribeAgain(id, preset: preset, identifySpeakers: identifySpeakers) } }
+        Task { await run(id) { try await self.store.transcribeAgain(id, preset: preset, identifySpeakers: MeetingStore.canIdentifySpeakers(preset)) } }
     }
 
     /// Summarizes with the given text model, or with the one chosen in settings.
@@ -117,8 +152,21 @@ final class MeetingCenter: ObservableObject {
     }
 
     private func finished(_ meeting: Meeting) {
-        guard summaryPreset != nil, !meeting.segments.isEmpty else { return }
-        summarize(meeting.id)
+        guard !meeting.segments.isEmpty else { return }
+        let preset = transcriptionPreset
+        Task {
+            if Self.identifies(meeting, preset: preset, enabled: identifiesSpeakers) {
+                await run(meeting.id) { try await self.store.transcribeAgain(meeting.id, preset: preset, identifySpeakers: true) }
+            }
+            // After the voices, so that the summary knows the names.
+            summarize(meeting.id)
+        }
+    }
+
+    /// Only a meeting whose other side spoke has voices to tell apart.
+    static func identifies(_ meeting: Meeting, preset: DictationPreset, enabled: Bool) -> Bool {
+        enabled && MeetingStore.canIdentifySpeakers(preset) && meeting.segments.contains { $0.speaker == .them }
+            && meeting.audio.contains { $0.speaker == .them }
     }
 
     private var transcriptionPreset: DictationPreset {
@@ -206,6 +254,26 @@ final class MeetingCenter: ObservableObject {
         var rows = listened
         for app in suggested where !rows.contains(where: { $0.id == app.id }) && installed(app) { rows.append(app) }
         return rows.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    /// People to offer beside the invited ones, without saying a name twice.
+    nonisolated static func otherPeople(_ people: [Person], invited: [MeetingStore.Invitee]) -> [MeetingStore.Invitee] {
+        people.filter { person in !invited.contains { $0.name.localizedCaseInsensitiveCompare(person.name) == .orderedSame } }
+            .map { MeetingStore.Invitee(name: $0.name, emails: $0.emails) }
+    }
+
+    /// The people whose name or address contains every word typed.
+    nonisolated static func matching(_ query: String, _ people: [MeetingStore.Invitee]) -> [MeetingStore.Invitee] {
+        let words = query.split(whereSeparator: \.isWhitespace)
+        return people.filter { person in
+            words.allSatisfy { word in ([person.name] + person.emails).contains { $0.localizedStandardContains(word) } }
+        }
+    }
+
+    /// The segment and then the speaker's other segments, longest first, for telling a voice by ear.
+    nonisolated static func fragments(_ segment: MeetingSegment, in meeting: Meeting) -> [MeetingSegment] {
+        [segment] + meeting.segments.filter { $0.speakerKey == segment.speakerKey && $0 != segment }
+            .sorted { $0.end - $0.start > $1.end - $1.start }
     }
 
     /// nil for Me, who always has the accent; others get the tones in turn: "them" 0, "them-2" 1, and so on.

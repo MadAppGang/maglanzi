@@ -53,6 +53,8 @@ final class ActionSessionEngine {
     private struct Draining {
         let task: ActionTask
         var deadline: TimeInterval?
+        /// False for clean-up left by an input source that went away: it still runs, but sends no keys.
+        var keyboard = true
     }
     private let factory: ActionTaskFactory
     private var sessions: [Session] = []
@@ -80,7 +82,7 @@ final class ActionSessionEngine {
         sessions.append(Session(index: index, id: id, plan: plan, phase: phase))
     }
 
-    /// Any other key ends a dictation that a click started, as the dictation key would. True when one was running.
+    /// Any other control ends a dictation that a click started, as the dictation key would. True when one was running.
     func stopDictation(pressing index: Int) -> Bool {
         let running = sessions.filter { $0.isDictation && $0.toggles && !$0.released && $0.index != index }
         running.forEach { $0.released = true }
@@ -91,27 +93,40 @@ final class ActionSessionEngine {
 
     /// Disconnect, sleep, configuration change or lost permission: stop the main action; a gesture already under way still runs its after action.
     func cancelAll(_ context: ActionContext) {
-        for session in sessions {
-            switch session.phase {
-            case .pre(let task): task.cancel(context)
-            // A successful before action with no main action started still needs cleanup; without a before action nothing has taken effect yet.
-            case .starting: if session.plan.hooks?.pre != nil { drainPost(session) }
-            case .active(let task):
-                task.cancel(context)
-                drainPost(session)
-            case .waitingRelease: drainPost(session)
-            case .post(let task): drain(Draining(task: task, deadline: session.deadline))
-            }
-        }
+        sessions.forEach { stop($0, context, keyboard: true) }
         sessions.removeAll()
+    }
+
+    /// Stops only the sessions of one input source; their after actions still run but send no keys, while the other source carries on.
+    func cancel(where belongs: (Int) -> Bool, _ context: ActionContext) {
+        let stopping = sessions.filter { belongs($0.index) }
+        guard !stopping.isEmpty else { return }
+        stopping.forEach { stop($0, context, keyboard: false) }
+        sessions.removeAll { belongs($0.index) }
+    }
+
+    private func stop(_ session: Session, _ context: ActionContext, keyboard: Bool) {
+        switch session.phase {
+        case .pre(let task): task.cancel(context)
+        // A successful before action with no main action started still needs cleanup; without a before action nothing has taken effect yet.
+        case .starting: if session.plan.hooks?.pre != nil { drainPost(session, keyboard: keyboard) }
+        case .active(let task):
+            task.cancel(context)
+            drainPost(session, keyboard: keyboard)
+        case .waitingRelease: drainPost(session, keyboard: keyboard)
+        case .post(let task): drain(Draining(task: task, deadline: session.deadline, keyboard: keyboard))
+        }
     }
 
     /// Returns the first error from this step, for display.
     func pump(_ context: ActionContext) -> Error? {
         failure = nil
         sessions = sessions.filter { step($0, context) }
+        let keyless = ActionContext(now: context.now, press: { _, _ in throw HostActionError.keyboardUnavailable },
+                                    release: context.release)
         draining = draining.compactMap { entry in
             let deadline = entry.deadline ?? context.now + Self.postHookLimit
+            let context = entry.keyboard ? context : keyless
             switch entry.task.pump(context) {
             case .succeeded: return nil
             case .failed(let error):
@@ -124,7 +139,7 @@ final class ActionSessionEngine {
                     report(HostActionError.actionTimedOut)
                     return nil
                 }
-                return Draining(task: entry.task, deadline: deadline)
+                return Draining(task: entry.task, deadline: deadline, keyboard: entry.keyboard)
             }
         }
         return failure
@@ -137,10 +152,10 @@ final class ActionSessionEngine {
         guard let hooks = session.plan.hooks, let post = hooks.post else { return nil }
         return session.textMissing && hooks.pre == nil && post.typesKeys ? nil : post
     }
-    private func drainPost(_ session: Session) {
+    private func drainPost(_ session: Session, keyboard: Bool) {
         guard !session.postStarted, let post = post(session) else { return }
         session.postStarted = true
-        drain(Draining(task: hookTask(post, count: session.plan.hooks?.postTapCount), deadline: nil))
+        drain(Draining(task: hookTask(post, count: session.plan.hooks?.postTapCount), deadline: nil, keyboard: keyboard))
     }
 
     /// Returns false when the session has ended.
@@ -218,7 +233,7 @@ final class ActionSessionEngine {
 
     private func makeAction(_ plan: ActionPlan) -> ActionTask {
         if plan.behavior == .repeatWhileHeld {
-            if case .dictation = plan.action { return factory.make(plan.action) }
+            if plan.action.isDictation || plan.action == .editLastDictation { return factory.make(plan.action) }
             return RepeatTask(count: nil) { [factory] in factory.make(plan.action) }
         }
         guard case .keyboard(let entries) = plan.action else { return factory.make(plan.action) }

@@ -7,6 +7,8 @@ enum Palette {
     static let raised = Color(red: 0.255, green: 0.255, blue: 0.255)
     static let accent = Color(red: 0.91, green: 0.769, blue: 0.722)
     static let text = Color(white: 0.85)
+    /// Problems the user has to act on, such as missing permissions.
+    static let warning = Color.orange
 }
 
 struct MolanziButtonStyle: ButtonStyle {
@@ -63,5 +65,65 @@ struct MolanziToggleStyle: ToggleStyle {
         Button { configuration.isOn.toggle() } label: { configuration.label }
             .buttonStyle(MolanziButtonStyle(configuration.isOn ? .primary : .secondary))
             .accessibilityAddTraits(configuration.isOn ? .isSelected : [])
+    }
+}
+
+/// A full-width warning with a symbol, for conditions that stop a feature from working.
+struct WarningBanner: View {
+    let text: String
+    var symbol = "exclamationmark.triangle"
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 9) {
+            Image(systemName: symbol).accessibilityHidden(true)
+            Text(text).font(.callout).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .foregroundStyle(Palette.warning)
+        .padding(.horizontal, 12).padding(.vertical, 9)
+        .background(Palette.surface, in: RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Palette.warning.opacity(0.35), lineWidth: 1))
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// A row of mutually exclusive choices drawn like the action-mode selector.
+struct MolanziSegmentedControl<Value: Hashable>: View {
+    let options: [(value: Value, title: String, symbol: String?)]
+    @Binding var selection: Value
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(options, id: \.value) { option in
+                let selected = selection == option.value
+                Button { selection = option.value } label: {
+                    Group {
+                        if let symbol = option.symbol { Label(option.title, systemImage: symbol) } else { Text(option.title) }
+                    }
+                    .font(.system(size: 13, weight: .medium)).lineLimit(1)
+                    .padding(.horizontal, 14).frame(maxHeight: .infinity)
+                    .foregroundStyle(selected ? Palette.background : Palette.text)
+                    .background(selected ? Palette.accent : .clear, in: RoundedRectangle(cornerRadius: 5))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
+        .padding(3).frame(height: 32)
+        .background(Palette.surface, in: RoundedRectangle(cornerRadius: 7))
+        .accessibilityElement(children: .contain)
+    }
+}
+
+/// A key combination shown as a keycap-like chip, such as "⌃⌥K" or "Right ⌘".
+struct KeyChordChip: View {
+    let label: String
+    var selected = false
+    var body: some View {
+        Text(label)
+            .font(.system(size: 14, weight: .semibold, design: .rounded)).lineLimit(1).fixedSize()
+            .padding(.horizontal, 10).frame(minWidth: 44, minHeight: 30)
+            .foregroundStyle(selected ? Palette.background : Palette.text)
+            .background(selected ? Palette.accent : Palette.raised, in: RoundedRectangle(cornerRadius: 6))
+            .overlay(RoundedRectangle(cornerRadius: 6).stroke(.white.opacity(0.07), lineWidth: 1))
     }
 }

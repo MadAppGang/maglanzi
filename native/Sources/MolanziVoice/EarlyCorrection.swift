@@ -13,13 +13,18 @@ final class EarlyCorrection: @unchecked Sendable {
     /// One request. Its steps enter the trace only when its result is used.
     final class Draft: @unchecked Sendable {
         let text: String
+        /// The screen context its request was sent with.
+        let screen: ScreenContextValue?
         private let lock = NSLock()
         private var stepValues: [DictationStep] = []
         private var endedValue = false
         private var failedValue = false
         fileprivate(set) var task: Task<RewriteResult, Error>!
 
-        init(_ text: String) { self.text = text }
+        init(_ text: String, screen: ScreenContextValue? = nil) {
+            self.text = text
+            self.screen = screen
+        }
         var steps: [DictationStep] { lock.withLock { stepValues } }
         var ended: Bool { lock.withLock { endedValue } }
         var failed: Bool { lock.withLock { failedValue } }
@@ -37,6 +42,7 @@ final class EarlyCorrection: @unchecked Sendable {
     private let backend: VoiceBackend
     private let trace: TraceRecorder
     private let timing: Timing
+    private let screen: ScreenReading?
     private var latest = ""
     private var revision = 0
     private var released = false
@@ -44,11 +50,12 @@ final class EarlyCorrection: @unchecked Sendable {
     private var current: Draft?
     private var lastStart: Date?
 
-    init(preset: DictationPreset, backend: VoiceBackend, trace: TraceRecorder, timing: Timing = Timing()) {
+    init(preset: DictationPreset, backend: VoiceBackend, trace: TraceRecorder, timing: Timing = Timing(), screen: ScreenReading? = nil) {
         self.preset = preset
         self.backend = backend
         self.trace = trace
         self.timing = timing
+        self.screen = screen
     }
 
     static func normalized(_ text: String) -> String { text.split(whereSeparator: \.isWhitespace).joined(separator: " ") }
@@ -76,11 +83,11 @@ final class EarlyCorrection: @unchecked Sendable {
         if !stopped, !latest.isEmpty { start() }
     }
 
-    /// The correction of exactly this text; every other one is dropped.
-    func take(_ raw: String) -> Draft? {
+    /// The correction of exactly this text, sent with the same screen context; every other one is dropped.
+    func take(_ raw: String, screen: ScreenContextValue? = nil) -> Draft? {
         lock.lock(); defer { lock.unlock() }
         stopped = true
-        if let current, current.text == Self.normalized(raw), !current.failed { return current }
+        if let current, current.text == Self.normalized(raw), current.screen == screen, !current.failed { return current }
         current?.task.cancel()
         trace.update { $0.drop(.correct, Date()) }
         return nil
@@ -113,7 +120,11 @@ final class EarlyCorrection: @unchecked Sendable {
     private func start() {
         guard current?.text != latest else { return }
         current?.task.cancel()
-        let draft = Draft(latest)
+        // Whatever is known about the screen by now; a draft sent without the final context is not used.
+        let context = screen?.current
+        var preset = preset
+        context?.apply(to: &preset)
+        let draft = Draft(latest, screen: context)
         current = draft
         lastStart = Date()
         trace.add(.draft, draft.text)

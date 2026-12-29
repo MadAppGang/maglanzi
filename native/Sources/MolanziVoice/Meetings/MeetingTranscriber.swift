@@ -181,6 +181,11 @@ extension MeetingStore {
             if outcome.segments.isEmpty, outcome.failures > 0 { throw MeetingError.transcriptionFailed(outcome.lastFailure ?? "") }
             try Task.checkCancellation()
             guard var current = self.meeting(id) else { return }
+            // Names of single voices would cover everyone on the other side of an undivided transcript.
+            if current.segments.contains(where: { $0.voice != nil }) {
+                current.speakerNames = current.speakerNames.filter { $0.key == MeetingSpeaker.me.rawValue }
+                current.voices = [:]
+            }
             current.segments = outcome.segments
             current.speechModel = speechModel
             current.warning = outcome.failures > 0 ? MeetingError.transcriptionFailed(outcome.lastFailure ?? "").localizedDescription : nil
@@ -193,13 +198,19 @@ extension MeetingStore {
             guard let self, let tracks = try self.keptTracks(id) else { return }
             self.report(id, .identifyingSpeakers, done: 0, total: tracks.count)
             var segments: [MeetingSegment] = []
+            var prints: [String: VoicePrint] = [:]
+            var warning: String?
             for (index, (track, url)) in tracks.enumerated() {
                 try Task.checkCancellation()
                 // The microphone is one person; only the other side can hold several voices.
                 let separate = track.speaker == .them
                 let words = try await diarizer.words(url, identifySpeakers: separate)
-                for segment in MeetingTurns.segments(words, speaker: track.speaker, offset: track.offset, identified: separate) {
-                    MeetingSegment.insert(segment, into: &segments)
+                let turns = MeetingTurns.segments(words, speaker: track.speaker, offset: track.offset, identified: separate)
+                for segment in turns { MeetingSegment.insert(segment, into: &segments) }
+                if separate, let printer = self.voicePrinter {
+                    do { prints = try await Self.voiceprints(turns, of: url, offset: track.offset, printer) } catch is CancellationError {
+                        throw CancellationError()
+                    } catch { warning = MeetingError.voicesUnreadable.localizedDescription + " " + error.localizedDescription }
                 }
                 self.report(id, .identifyingSpeakers, done: index + 1, total: tracks.count)
             }
@@ -207,9 +218,26 @@ extension MeetingStore {
             guard var current = self.meeting(id) else { return }
             current.segments = segments
             current.speechModel = speechModel
-            current.warning = nil
+            current.warning = warning
             self.save(current)
+            self.saveVoices(prints, in: current)
         }
+    }
+
+    /// What each voice of a track sounds like, by speaker key; a voice with too little speech is left out.
+    static func voiceprints(_ turns: [MeetingSegment], of file: URL, offset: TimeInterval, _ printer: VoicePrinting) async throws -> [String: VoicePrint] {
+        let spans = Dictionary(grouping: turns, by: \.speakerKey).mapValues { $0.map { ($0.start - offset)...max($0.start, $0.end) - offset } }
+        let voices = try await Task.detached(priority: .utility) {
+            let pcm = try MeetingAudioFile.pcm(file)
+            return spans.sorted { $0.key < $1.key }.compactMap { key, spans in
+                VoiceSpeech.windows(pcm, spans: spans).map { (key: key, windows: $0.windows, seconds: $0.seconds) }
+            }
+        }.value
+        guard !voices.isEmpty else { return [:] }
+        let values = try await printer.voiceprints(voices.map(\.windows))
+        return Dictionary(uniqueKeysWithValues: zip(voices, values).map {
+            ($0.key, VoicePrint(model: printer.model, seconds: $0.seconds, values: $1))
+        })
     }
 
     /// The tracks whose files exist; throws when none does.

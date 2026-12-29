@@ -27,34 +27,39 @@ final class StreamingTextTests: XCTestCase {
         XCTAssertEqual(grown.from, "Point number to the email".count)
     }
 
-    func testLanesAddATokenEveryHalfSecondAndLoadTheNewest() {
+    func testLanesShowWhenSomethingHappenedAndWhenAStageWaited() {
         typealias Lanes = DictationLanes
         let p = Lanes.pace
-        var transcribe = DictationProgress.Stage(kind: .transcribe, start: start.addingTimeInterval(2 * p))
-        // Before the stage starts its lane is idle; while it runs the newest token loads.
-        let early = Lanes.tokens([transcribe], started: start, now: start.addingTimeInterval(4.4 * p), active: true, slots: 40)
-        XCTAssertEqual(early, [.idle, .idle, .worked, .worked, .loading])
+        let at = { (tokens: Double) in self.start.addingTimeInterval(tokens * p) }
+        var transcribe = DictationProgress.Stage(kind: .transcribe, start: at(2))
+        // Before the stage starts its lane is idle; text arrived in the third token; the newest one loads.
+        let early = Lanes.tokens([transcribe], signals: [at(2.5)], started: start, now: at(4.4), active: true, slots: 40)
+        XCTAssertEqual(early, [.idle, .idle, .worked, .waiting, .loading])
         // A finished stage stops loading; a later idle time shows as idle tokens.
-        transcribe.end = start.addingTimeInterval(4 * p)
-        let later = Lanes.tokens([transcribe], started: start, now: start.addingTimeInterval(6 * p), active: true, slots: 40)
+        transcribe.end = at(4)
+        let later = Lanes.tokens([transcribe], signals: [at(2.5), at(3.1)], started: start, now: at(6), active: true, slots: 40)
         XCTAssertEqual(later, [.idle, .idle, .worked, .worked, .idle, .idle])
         // A replaced result is faint.
         var dropped = transcribe
         dropped.dropped = true
-        XCTAssertEqual(Lanes.tokens([dropped], started: start, now: start.addingTimeInterval(4 * p), active: true, slots: 40),
+        XCTAssertEqual(Lanes.tokens([dropped], signals: [at(2.5)], started: start, now: at(4), active: true, slots: 40),
                        [.idle, .idle, .dropped, .dropped])
         // A long dictation is squeezed into the width: its start stays at the left edge.
         let stage = DictationProgress.Stage(kind: .transcribe, start: start, end: start.addingTimeInterval(30))
-        let long = Lanes.tokens([stage], started: start, now: start.addingTimeInterval(60), active: true, slots: 40)
+        let long = Lanes.tokens([stage], signals: [start.addingTimeInterval(1)], started: start, now: start.addingTimeInterval(60),
+                                active: true, slots: 40)
         XCTAssertEqual(long.count, 40)
         XCTAssertEqual(long.first, .worked)
-        XCTAssertEqual(long.filter { $0 == .worked }.count, 20)
+        XCTAssertEqual(long.filter { $0 == .waiting }.count, 19)
         XCTAssertEqual(long.last, .idle)
         // When the dictation is over the clock stops at the last stage.
         var progress = DictationProgress(id: UUID(), started: start, live: true, speechModel: "m")
         progress.phase = .finished
         progress.stages = [transcribe]
         XCTAssertEqual(Lanes.end(progress, now: start.addingTimeInterval(30)), transcribe.end)
+        // Without activity marks the whole stage counts as worked.
+        XCTAssertEqual(Lanes.tokens([transcribe], signals: nil, started: start, now: at(4), active: false, slots: 40),
+                       [.idle, .idle, .worked, .worked])
     }
 
     func testCorrectionInProgressKeepsTheWordsItHasNotReached() {

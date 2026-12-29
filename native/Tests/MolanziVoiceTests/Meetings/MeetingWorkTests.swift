@@ -109,13 +109,18 @@ final class MeetingWorkTests: XCTestCase {
         var meeting = Meeting(title: "Call", start: Date(), segments: [
             MeetingSegment(start: 0, end: 1, speaker: .me, text: "a"),
             MeetingSegment(start: 1, end: 2, speaker: .them, text: "b", voice: 1),
-            MeetingSegment(start: 2, end: 3, speaker: .them, text: "c", voice: 2)])
+            MeetingSegment(start: 2, end: 3, speaker: .them, text: "c", voice: 2),
+            MeetingSegment(start: 3, end: 4, speaker: .them, text: "d", voice: 1),
+            MeetingSegment(start: 4, end: 5, speaker: .them, text: "e", voice: 2)])
         store.save(meeting)
-        XCTAssertEqual(meeting.segments.map(\.speakerKey), ["me", "them", "them-2"])
-        XCTAssertEqual(meeting.segments.map { store.displayName($0, in: meeting) }, ["Me", "Them", "Them 2"])
+        XCTAssertEqual(meeting.segments.map(\.speakerKey), ["me", "them", "them-2", "them", "them-2"])
+        XCTAssertEqual(meeting.segments.map { store.displayName($0, in: meeting) }, ["Me", "Person 1", "Person 2", "Person 1", "Person 2"])
+        // Voices that were not told apart have no number.
+        XCTAssertEqual(meeting.displayName(MeetingSegment(start: 0, end: 1, speaker: .them, text: "f")), "Them")
         store.setSpeakerName(meeting.id, key: "them-2", name: " Ann ")
         meeting = store.meeting(meeting.id)!
-        XCTAssertEqual(store.displayName(meeting.segments[2], in: meeting), "Ann")
+        // One name covers everything the voice said and nobody else.
+        XCTAssertEqual(meeting.segments.map { store.displayName($0, in: meeting) }, ["Me", "Person 1", "Ann", "Person 1", "Ann"])
         store.setSpeakerName(meeting.id, key: "them-2", name: "")
         XCTAssertEqual(store.meeting(meeting.id)?.speakerNames, [:])
         store.rename(meeting.id, title: "New")
@@ -361,6 +366,19 @@ final class MeetingWorkTests: XCTestCase {
         XCTAssertEqual(store.meeting(meeting.id)?.segments.count, 1)
     }
 
+    func testWorkStartedDuringCompactionWaitsForItAndRuns() async throws {
+        let store = MeetingStore(url: folder.appendingPathComponent("meetings.json"))
+        store.compactsAudio = false
+        let meeting = try savedMeeting(store, pcm: meetingTone(12, amplitude: 0.4))
+        store.compactsAudio = true
+        store.compactAudio()
+        while store.work[meeting.id]?.kind != .compressing { await Task.yield() }
+        // Starting while the recording is converted waits for the conversion, then runs.
+        try await store.transcribeAgain(meeting.id, speechModel: "m", transcriber: FakeTranscriber(concurrency: 4))
+        XCTAssertEqual(store.meeting(meeting.id)?.segments.count, 1)
+        XCTAssertTrue(store.meeting(meeting.id)?.audio[0].fileName.hasSuffix(".m4a") == true)
+    }
+
     // MARK: System audio buffers
 
     func testTapReaderMixesChannelsAndUsesTheLastBuffer() {
@@ -401,6 +419,29 @@ final class MeetingWorkTests: XCTestCase {
         XCTAssertEqual(reader.sampleRate, 96_000)
         reader.setSampleRate(44_100)
         XCTAssertEqual(reader.sampleRate, 44_100)
+    }
+
+    func testTapReaderTellsTheTwoCommonRatesApart() {
+        for (claimed, real) in [(44_100.0, 48_000.0), (48_000, 44_100), (88_200, 96_000)] {
+            let reader = TapAudioReader(sampleRate: claimed)
+            var time = 0.0
+            for _ in 0..<Int(5 * real / 512) {
+                reader.measure(frames: 512, at: time)
+                time += 512 / real
+            }
+            XCTAssertEqual(reader.sampleRate, real)
+        }
+    }
+
+    func testTapReaderKeepsTheRateWhenACountIsOffOnce() {
+        let reader = TapAudioReader(sampleRate: 48_000)
+        var time = 0.0
+        for cycle in 0..<1_500 {
+            // A tenth of the cycles in one count go missing under load.
+            if !(200..<400).contains(cycle) || cycle % 10 != 0 { reader.measure(frames: 512, at: time) }
+            time += 512.0 / 48_000
+            XCTAssertEqual(reader.sampleRate, 48_000)
+        }
     }
 
     func testAChannelLongerThanTheMeetingIsReported() {

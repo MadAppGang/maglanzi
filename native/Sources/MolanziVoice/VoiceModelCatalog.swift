@@ -3,7 +3,8 @@ import MolanziCore
 
 /// Reads the models a provider offers.
 public enum VoiceModelCatalog {
-    public enum Purpose: Sendable { case speech, text }
+    /// vision: chat models that also read images.
+    public enum Purpose: Sendable { case speech, text, vision }
 
     /// The speech model selected when the provider changes; the user picks the text model.
     public static func suggestedSpeechModel(_ provider: VoiceProvider) -> String {
@@ -21,13 +22,14 @@ public enum VoiceModelCatalog {
 
     public static func models(for provider: VoiceProvider, purpose: Purpose, baseURL: String = "",
                               key: String) async throws -> [String] {
-        if provider == .local { return LocalModels.choices(purpose == .speech ? .speech : .text).map(\.id) }
+        // The local text engine reads no images.
+        if provider == .local { return purpose == .vision ? [] : LocalModels.choices(purpose == .speech ? .speech : .text).map(\.id) }
         // This provider's model list has no speech recognition models.
         if provider == .elevenLabs { return purpose == .speech ? ["scribe_v3", "scribe_v3_live", "scribe_v2", "scribe_v2_medical", "scribe_v1"] : [] }
         let request = try request(for: provider, key: key, baseURL: baseURL)
         let (data, response) = try await URLSession.shared.data(for: request, delegate: NoRedirect())
         guard let http = response as? HTTPURLResponse else { throw VoiceError.modelList(0, nil) }
-        guard http.statusCode == 200 else { 
+        guard http.statusCode == 200 else {
             let reason = ProviderMessage.parse(data).map { key.isEmpty ? $0 : $0.replacingOccurrences(of: key, with: "•••") }
             throw VoiceError.modelList(http.statusCode, reason)
         }
@@ -68,8 +70,8 @@ public enum VoiceModelCatalog {
 
     private struct Response: Decodable {
         struct Item: Decodable {
-            struct Architecture: Decodable { var output_modalities: [String]? }
-            struct Capabilities: Decodable { var completion_chat: Bool?; var audio_transcription: Bool? }
+            struct Architecture: Decodable { var output_modalities: [String]?; var input_modalities: [String]? }
+            struct Capabilities: Decodable { var completion_chat: Bool?; var audio_transcription: Bool?; var vision: Bool? }
             var id: String?
             var name: String?
             var canonical_name: String?
@@ -106,6 +108,40 @@ public enum VoiceModelCatalog {
     }
 
     static func parse(_ data: Data, provider: VoiceProvider, purpose: Purpose) throws -> [String] {
+        guard purpose == .vision else { return try parseList(data, provider: provider, purpose: purpose) }
+        guard provider.supportsImages else { return [] }
+        let text = try parseList(data, provider: provider, purpose: .text)
+        let response = try? JSONDecoder().decode(Response.self, from: data)
+        switch provider {
+        // These lists say which models read images.
+        case .mistral:
+            let readers = Set((response?.data ?? []).filter { $0.capabilities?.vision == true }.compactMap(\.id))
+            return text.filter(readers.contains)
+        case .openRouter:
+            let readers = Set((response?.data ?? []).filter { $0.architecture?.input_modalities?.contains("image") == true }.compactMap(\.id))
+            return text.filter(readers.contains)
+        default: return text.filter { readsImages($0, provider: provider) }
+        }
+    }
+
+    /// Families known to read images, for providers whose model lists do not say.
+    public static func readsImages(_ id: String, provider: VoiceProvider) -> Bool {
+        let id = id.lowercased()
+        switch provider {
+        case .openAI:
+            if ["gpt-3.5", "o1-mini", "o3-mini"].contains(where: id.hasPrefix) { return false }
+            return ["gpt-4o", "gpt-4.1", "gpt-4.5", "gpt-5", "chatgpt-4o", "o1", "o3", "o4"].contains(where: id.hasPrefix)
+        case .anthropic:
+            return id.hasPrefix("claude-") && !["claude-2", "claude-instant", "claude-3-5-haiku"].contains(where: id.hasPrefix)
+        case .google: return id.hasPrefix("gemini-")
+        case .groq: return id.contains("llama-4")
+        case .mistral: return ["pixtral", "mistral-medium", "mistral-small"].contains(where: id.contains)
+        case .openRouter: return false
+        case .local, .deepgram, .elevenLabs, .custom: return false
+        }
+    }
+
+    private static func parseList(_ data: Data, provider: VoiceProvider, purpose: Purpose) throws -> [String] {
         let decoder = JSONDecoder()
         var ids: [String]
         switch provider {

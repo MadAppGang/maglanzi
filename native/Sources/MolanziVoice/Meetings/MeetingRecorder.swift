@@ -19,6 +19,8 @@ public enum MeetingEnd: Equatable, Sendable {
     case stopped
     /// The meeting app left and everything went quiet.
     case automatic
+    /// Another call began, which is recorded as a meeting of its own.
+    case nextCall
 }
 
 /// One channel of a running meeting: written to disk whole, cut into pieces that go to the transcription queue.
@@ -36,9 +38,14 @@ final class MeetingChannel: @unchecked Sendable {
     private var closed = false
     private var writeError: Error?
     private var written = 0
+    private var sounded = false
+    /// Streams the channel to a live model for the text shown while recording.
+    private let live: LiveTranscribing?
 
-    init(speaker: MeetingSpeaker, folder: URL, meeting: UUID, start: Date, queue: AsyncStream<MeetingChunk>.Continuation) throws {
+    init(speaker: MeetingSpeaker, folder: URL, meeting: UUID, start: Date, queue: AsyncStream<MeetingChunk>.Continuation,
+         live: LiveTranscribing? = nil) throws {
         self.speaker = speaker
+        self.live = live
         self.start = start
         self.queue = queue
         fileName = meeting.uuidString + "-" + speaker.rawValue + ".wav"
@@ -53,8 +60,10 @@ final class MeetingChannel: @unchecked Sendable {
             try writer.append(pcm)
             written += pcm.count
         } catch { writeError = writeError ?? error }
+        live?.send(pcm)
         level = MeetingAudioFormat.rms(pcm)
         if level >= chunker.threshold { heard = true }
+        if level > 0 { sounded = true }
         for chunk in chunker.append(pcm, at: Date().timeIntervalSince(start)) { queue.yield(chunk) }
     }
 
@@ -65,11 +74,19 @@ final class MeetingChannel: @unchecked Sendable {
         return (level, heard, writeError)
     }
 
+    /// Nothing but zeros for a while. Even a quiet room makes a working microphone send some noise.
+    var isDead: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return !sounded && Double(written) >= Self.deadSeconds * MeetingAudioFormat.bytesPerSecond
+    }
+    static let deadSeconds = 5.0
+
     /// Queues the last piece. Returns the channel's place in the meeting, or nil when it recorded nothing.
     func finish() -> MeetingAudioTrack? {
         lock.lock(); defer { lock.unlock() }
         guard !closed else { return nil }
         closed = true
+        live?.cancel()
         if let chunk = chunker.finish() { queue.yield(chunk) }
         try? writer.close()
         guard let origin = chunker.origin else {
@@ -77,6 +94,32 @@ final class MeetingChannel: @unchecked Sendable {
             return nil
         }
         return MeetingAudioTrack(speaker: speaker, fileName: fileName, offset: origin, duration: Double(written) / MeetingAudioFormat.bytesPerSecond)
+    }
+}
+
+/// The latest words a live model heard on one side of a running meeting.
+public struct MeetingLiveText: Equatable, Sendable {
+    public var text: String
+    public var at: Date
+
+    public init(text: String, at: Date) {
+        self.text = text
+        self.at = at
+    }
+
+    static let length = 400
+
+    /// The end of a growing transcript, starting at a word.
+    static func tail(_ text: String) -> String {
+        let words = text.split(whereSeparator: \.isWhitespace)
+        var kept: [Substring] = []
+        var count = 0
+        for word in words.reversed() {
+            count += word.count + 1
+            if count > length, !kept.isEmpty { break }
+            kept.append(word)
+        }
+        return kept.reversed().joined(separator: " ")
     }
 }
 
@@ -89,8 +132,12 @@ public final class MeetingRecorder: ObservableObject {
     @Published public private(set) var progress = MeetingProgress()
     /// Stopped, and the last pieces are being transcribed.
     @Published public private(set) var isFinishing = false
+    /// What each side said most recently, streamed by a live model while recording; empty without one.
+    @Published public private(set) var live: [MeetingSpeaker: MeetingLiveText] = [:]
     /// Called once per meeting, with its final state, after it was saved.
     public var onFinish: ((Meeting, MeetingEnd) -> Void)?
+    /// Called when a call was left for another one, with the meeting that ended and why the next could not be recorded, if so.
+    public var onNextCall: ((Meeting, Error?) -> Void)?
 
     public static let tick: TimeInterval = 0.5
     private let store: MeetingStore
@@ -98,13 +145,19 @@ public final class MeetingRecorder: ObservableObject {
     private let makeMicrophone: () -> MeetingAudioSource
     private let makeSystemAudio: () -> MeetingAudioSource
     private let presence: (MeetingApp?) -> MeetingPresence
+    private var makeLive: (() -> LiveTranscribing)?
+    private let fixedLive: (() -> LiveTranscribing)?
     private let checksPermission: Bool
     private var sources: [MeetingAudioSource] = []
     private var channels: [MeetingChannel] = []
     private var queue: AsyncStream<MeetingChunk>.Continuation?
     private var worker: Task<Void, Never>?
+    /// Pieces that could not be transcribed, per meeting, also after it stopped.
+    private var failures: [UUID: (count: Int, last: String?)] = [:]
     private var timer: Timer?
     private var policy: MeetingEndPolicy?
+    /// Starts another recording like the running one.
+    private var startAgain: ((MeetingApp?) async throws -> Void)?
 
     /// With a detector, the recorder keeps it from offering a recording meanwhile and learns when the meeting app leaves.
     public convenience init(store: MeetingStore, detector: MeetingDetector? = nil) {
@@ -113,7 +166,9 @@ public final class MeetingRecorder: ObservableObject {
     }
 
     init(store: MeetingStore, detector: MeetingDetector?, microphone: @escaping () -> MeetingAudioSource,
-         systemAudio: @escaping () -> MeetingAudioSource, presence: @escaping (MeetingApp?) -> MeetingPresence, checksPermission: Bool) {
+         systemAudio: @escaping () -> MeetingAudioSource, presence: @escaping (MeetingApp?) -> MeetingPresence, checksPermission: Bool,
+         live: (() -> LiveTranscribing)? = nil) {
+        fixedLive = live
         self.store = store
         self.detector = detector
         makeMicrophone = microphone
@@ -126,7 +181,24 @@ public final class MeetingRecorder: ObservableObject {
 
     /// Starts recording. Throws when the microphone cannot record; a missing system channel only sets a warning.
     public func start(preset: DictationPreset, app: MeetingApp? = nil, event: CalendarEvent? = nil, title: String? = nil) async throws {
+        let spoken = SpokenLanguages.apply(preset)
+        let backend = UnifiedVoiceBackend()
+        makeLive = LiveDialects.make(spoken).map { dialect in
+            { LiveSession(dialect: dialect) { try backend.requireKey(spoken.speechProvider, spoken) } }
+        }
         try await start(transcriber: PresetTranscriber(preset: preset), speechModel: MeetingSpeech.modelName(preset), app: app, event: event, title: title)
+        startAgain = { [weak self] app in try await self?.start(preset: preset, app: app) }
+    }
+
+    /// Gives the running meeting its calendar event when it was found after the recording started.
+    public func attach(_ event: CalendarEvent) {
+        guard var current = meeting, current.event == nil else { return }
+        current.event = event
+        if !current.titleEdited, current.title == Meeting.title(event: nil, app: current.app) {
+            current.title = Meeting.title(event: event, app: current.app)
+        }
+        meeting = current
+        store.save(current)
     }
 
     func start(transcriber: MeetingTranscribing, speechModel: String, app: MeetingApp?, event: CalendarEvent?, title: String?) async throws {
@@ -137,7 +209,7 @@ public final class MeetingRecorder: ObservableObject {
         let start = Date()
         let (stream, queue) = AsyncStream<MeetingChunk>.makeStream()
 
-        let me = try MeetingChannel(speaker: .me, folder: store.audioFolder, meeting: id, start: start, queue: queue)
+        let me = try MeetingChannel(speaker: .me, folder: store.audioFolder, meeting: id, start: start, queue: queue, live: liveSession(.me))
         let microphone = makeMicrophone()
         do { try connect(microphone, to: me) } catch {
             microphone.stop()
@@ -150,7 +222,7 @@ public final class MeetingRecorder: ObservableObject {
         var warning: String?
         let system = makeSystemAudio()
         do {
-            let them = try MeetingChannel(speaker: .them, folder: store.audioFolder, meeting: id, start: start, queue: queue)
+            let them = try MeetingChannel(speaker: .them, folder: store.audioFolder, meeting: id, start: start, queue: queue, live: liveSession(.them))
             do { try connect(system, to: them) } catch {
                 system.stop()
                 _ = them.finish()
@@ -161,12 +233,21 @@ public final class MeetingRecorder: ObservableObject {
         } catch { warning = error.localizedDescription }
 
         self.queue = queue
+        let limit = max(1, transcriber.maximumConcurrency)
         worker = Task { [weak self] in
-            for await chunk in stream {
-                do {
-                    guard let segment = try await MeetingTranscription.segment(chunk, transcriber) else { continue }
-                    self?.add(segment)
-                } catch { self?.failed(error) }
+            // Pieces of both channels arrive together, so one at a time would fall behind the call.
+            await withTaskGroup(of: Void.self) { group in
+                var running = 0
+                for await chunk in stream {
+                    if running >= limit { await group.next(); running -= 1 }
+                    group.addTask {
+                        do {
+                            guard let segment = try await MeetingTranscription.segment(chunk, transcriber) else { return }
+                            await self?.add(segment, to: id)
+                        } catch { await self?.failed(error, in: id) }
+                    }
+                    running += 1
+                }
             }
         }
 
@@ -174,7 +255,10 @@ public final class MeetingRecorder: ObservableObject {
         let meeting = Meeting(id: id, title: resolvedTitle, start: start, app: app, event: event, speechModel: speechModel, warning: warning)
         self.meeting = meeting
         progress = MeetingProgress(warning: warning)
-        policy = MeetingEndPolicy(start: start)
+        policy = MeetingEndPolicy(start: start, app: app)
+        startAgain = { [weak self] app in
+            try await self?.start(transcriber: transcriber, speechModel: speechModel, app: app, event: nil, title: nil)
+        }
         store.save(meeting)
         detector?.setOwnRecording(true)
         detector?.accept()
@@ -187,6 +271,32 @@ public final class MeetingRecorder: ObservableObject {
     /// Stops recording, waits for the last pieces, saves and returns the meeting.
     @discardableResult
     public func stop() async -> Meeting? { await finish(.stopped) }
+
+    /// Ends the running meeting and records from here on as a new one, in the given app or the same one.
+    public func nextCall(in app: MeetingApp? = nil) async {
+        guard let left = meeting, !isFinishing, let startAgain else { return }
+        // Frees the recorder before its first wait, so the next call loses no time to the transcription of the last.
+        let finishing = Task { await finish(.nextCall) }
+        while meeting?.id == left.id { await Task.yield() }
+        var failure: Error?
+        do { try await startAgain(app ?? left.app) } catch { failure = error }
+        onNextCall?(store.meeting(left.id) ?? left, failure)
+        _ = await finishing.value
+    }
+
+    private func liveSession(_ speaker: MeetingSpeaker) -> LiveTranscribing? {
+        guard let session = (makeLive ?? fixedLive)?() else { return nil }
+        session.onUpdate = { [weak self] update in
+            guard case .heard(let text, let interim) = update else { return }
+            let said = MeetingLiveText.tail(text + (interim.isEmpty ? "" : " " + interim))
+            Task { @MainActor in
+                guard let self, self.meeting != nil, !said.isEmpty else { return }
+                self.live[speaker] = MeetingLiveText(text: said, at: Date())
+            }
+        }
+        session.start()
+        return session
+    }
 
     private func connect(_ source: MeetingAudioSource, to channel: MeetingChannel) throws {
         source.onAudio = { [channel] pcm in channel.accept(pcm) }
@@ -209,23 +319,42 @@ public final class MeetingRecorder: ObservableObject {
                 progress.warning = "The recording could not be written to disk: " + error.localizedDescription
             }
         }
+        let dead = channels.contains { $0.speaker == .me && $0.isDead }
+        if dead, progress.warning == nil { progress.warning = Self.deadMicrophone }
+        if !dead, progress.warning == Self.deadMicrophone { progress.warning = nil }
         let signal = MeetingEndPolicy.Signal(heardMe: heard[.me] ?? false, heardThem: heard[.them] ?? false, presence: presence(meeting.app))
-        if policy?.tick(now, signal) == true { Task { await finish(.automatic) } }
+        switch policy?.tick(now, signal) {
+        case .over: Task { await finish(.automatic) }
+        case .nextCall(let app): Task { await nextCall(in: app) }
+        case .goesOn, nil: break
+        }
     }
 
-    private func add(_ segment: MeetingSegment) {
-        guard var current = meeting else { return }
-        MeetingSegment.insert(segment, into: &current.segments)
-        meeting = current
+    static let deadMicrophone = "Your microphone sends no sound, so your side is not recorded. Check that it is not muted and that the right input is chosen in System Settings > Sound."
+
+    /// Pieces of a stopped meeting keep arriving while it finishes, so they go to the store.
+    private func add(_ segment: MeetingSegment, to id: UUID) {
+        if var current = meeting, current.id == id {
+            MeetingSegment.insert(segment, into: &current.segments)
+            meeting = current
+        } else if var stored = store.meeting(id) {
+            MeetingSegment.insert(segment, into: &stored.segments)
+            store.save(stored)
+        }
     }
 
-    private func failed(_ error: Error) {
+    private func failed(_ error: Error, in id: UUID) {
+        failures[id, default: (0, nil)].count += 1
+        failures[id]?.last = error.localizedDescription
+        guard meeting?.id == id else { return }
         progress.failures += 1
         progress.lastFailure = error.localizedDescription
     }
 
+    /// Stops the audio and frees the recorder at once; the pieces still being transcribed finish in the background,
+    /// shown as work on the stopped meeting, and the returned meeting is complete.
     private func finish(_ end: MeetingEnd) async -> Meeting? {
-        guard meeting != nil, !isFinishing else { return nil }
+        guard var stopped = meeting, !isFinishing else { return nil }
         isFinishing = true
         timer?.invalidate()
         timer = nil
@@ -236,22 +365,35 @@ public final class MeetingRecorder: ObservableObject {
         channels = []
         queue?.finish()
         queue = nil
-        await worker?.value
+        let pending = worker
         worker = nil
+        let warning = progress.warning
 
-        guard var final = meeting else { return nil }
-        final.end = stoppedAt
-        final.audio = tracks
+        stopped.end = stoppedAt
+        stopped.audio = tracks
+        store.save(stopped)
+        meeting = nil
+        live = [:]
+        makeLive = nil
+        isFinishing = false
+        policy = nil
+        startAgain = nil
+        detector?.setOwnRecording(false)
+
+        let id = stopped.id
+        if let pending {
+            try? await store.perform(id, .transcribing) {
+                await withTaskCancellationHandler { await pending.value } onCancel: { pending.cancel() }
+            }
+        }
+        guard var final = store.meeting(id) else { return nil }
+        let failed = failures.removeValue(forKey: id)
         let length = stoppedAt.timeIntervalSince(final.start)
-        let warnings = [progress.warning, progress.failures > 0 ? MeetingError.transcriptionFailed(progress.lastFailure ?? "").localizedDescription : nil,
+        let warnings = [warning, failed.map { MeetingError.transcriptionFailed($0.last ?? "").localizedDescription },
                         Self.lengthWarning(tracks, meetingLength: length)]
         final.warning = warnings.compactMap { $0 }.joined(separator: " ").nilIfEmpty
         store.save(final)
         store.compactAudio()
-        meeting = nil
-        isFinishing = false
-        policy = nil
-        detector?.setOwnRecording(false)
         onFinish?(final, end)
         return final
     }

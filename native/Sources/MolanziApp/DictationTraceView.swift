@@ -4,7 +4,7 @@ import SwiftUI
 
 /// One bar of the trace.
 struct TraceSpan: Identifiable, Equatable {
-    enum Lane: Int, CaseIterable { case audio, speech, text, delivery }
+    enum Lane: Int, CaseIterable { case audio, screen, speech, text, delivery }
     var lane: Lane
     var start: Double
     /// When output began; before it the stage only waits.
@@ -25,6 +25,11 @@ struct TraceSpan: Identifiable, Equatable {
             return TraceSpan(lane: lane, start: start, output: output.map { min(max($0, start), stop) }, end: max(start, stop), failed: end == nil)
         }
         var spans = [span(.audio, begin, begin, first(.released))]
+        // Read from the start of recording; failed when nothing could be read.
+        let screen = steps.filter { DictationStep.Kind.screenKinds.contains($0.kind) }
+        if let end = screen.map(\.at).max() {
+            spans.append(TraceSpan(lane: .screen, start: begin, output: begin, end: max(begin, end), failed: first(.screen) == nil))
+        }
         if first(.connected) != nil || first(.hearing) != nil {
             spans.append(span(.speech, begin, first(.hearing), first(.transcript)))
         } else if let sent = first(.sentAudio) {
@@ -47,6 +52,7 @@ extension TraceSpan.Lane {
     var title: String {
         switch self {
         case .audio: return "You speak"
+        case .screen: return "Screen"
         case .speech: return "Speech model"
         case .text: return "Text model"
         case .delivery: return "Paste and copy"
@@ -55,6 +61,7 @@ extension TraceSpan.Lane {
     var color: Color {
         switch self {
         case .audio: return Color(red: 0.224, green: 0.529, blue: 0.898)
+        case .screen: return Color(red: 0.827, green: 0.329, blue: 0.62)
         case .speech: return Color(red: 0.098, green: 0.62, blue: 0.439)
         case .text: return Color(red: 0.788, green: 0.522, blue: 0)
         case .delivery: return Color(red: 0.565, green: 0.522, blue: 0.914)
@@ -63,6 +70,7 @@ extension TraceSpan.Lane {
     var icon: String {
         switch self {
         case .audio: return "mic.fill"
+        case .screen: return "macwindow"
         case .speech: return "waveform"
         case .text: return "text.badge.checkmark"
         case .delivery: return "doc.on.clipboard"
@@ -70,7 +78,8 @@ extension TraceSpan.Lane {
     }
     var kinds: Set<DictationStep.Kind> {
         switch self {
-        case .audio: return [.recording, .released]
+        case .audio: return [.recording, .microphone, .released]
+        case .screen: return DictationStep.Kind.screenKinds
         case .speech: return [.connected, .sentAudio, .transcript, .fallback, .hearing]
         case .text: return [.sentInstructions, .sentText, .corrected, .usage, .correcting, .draft]
         case .delivery: return [.delivered]

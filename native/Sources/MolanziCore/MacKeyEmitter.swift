@@ -24,6 +24,8 @@ public enum MacKeyEmitterError: LocalizedError, Equatable {
 
 /// Used by the device worker thread; the caller manages control holds, repeat reports and cross-control reference counts.
 public final class MacKeyEmitter {
+    /// Stamped into `eventSourceUserData` of every event this app posts, so its own keyboard tap lets them through.
+    public static let ownEventMarker: Int64 = 0x4D4C5A49
     private static let logger = Logger(subsystem: "com.madappgang.molanzi", category: "emitter")
     private let hardwareFlags: () -> CGEventFlags
     private let physicalFn: (() throws -> Bool)?
@@ -68,9 +70,12 @@ public final class MacKeyEmitter {
     }
 
     /// heldModifiers must include controls still held besides this one; an up must not drop other controls' modifier keys either.
+    /// suppressedPhysical names real modifier keys that belong to a held keyboard trigger; the output leaves them out,
+    /// so ⌃⌥K mapped to ⌘C sends ⌘C rather than ⌃⌥⌘C.
     /// Validates all types, key codes and event allocations before committing, so an invalid tail cannot leave half a combination pressed.
     @discardableResult
-    public func emit(entries: [KeyEntry], pressed: Bool, heldModifiers: CGEventFlags = []) throws -> Int {
+    public func emit(entries: [KeyEntry], pressed: Bool, heldModifiers: CGEventFlags = [],
+                     suppressedPhysical: CGEventFlags = []) throws -> Int {
         let codes = try Self.validatedCodes(entries)
         guard !codes.isEmpty else { return 0 }
         let modifiers = codes.filter { !Self.modifierFlags(forCode: $0).isEmpty }
@@ -91,6 +96,7 @@ public final class MacKeyEmitter {
             physical.remove(.maskSecondaryFn)
             if pressed { physical.insert(.maskSecondaryFn) }
         }
+        if !suppressedPhysical.isEmpty { physical = Self.subtracting(suppressedPhysical, from: physical) }
         let hardwareCaps = physical.contains(.maskAlphaShift)
         if lastHardwareCaps == nil || lastHardwareCaps != hardwareCaps { capsLock = hardwareCaps }
         lastHardwareCaps = hardwareCaps
@@ -119,6 +125,7 @@ public final class MacKeyEmitter {
             event.type = (!modifier.isEmpty || code == 0x39) ? .flagsChanged : pressed ? .keyDown : .keyUp
             event.flags = flags
             event.setIntegerValueField(.keyboardEventAutorepeat, value: 0)
+            event.setIntegerValueField(.eventSourceUserData, value: Self.ownEventMarker)
             events.append((event, plannedCaps))
         }
         for item in events {
@@ -131,6 +138,20 @@ public final class MacKeyEmitter {
     }
 
     public static func validate(entries: [KeyEntry]) throws { _ = try validatedCodes(entries) }
+
+    /// Removes modifier keys from a flag set. A family bit such as Command stays while the key on the other side is still held.
+    static func subtracting(_ suppressed: CGEventFlags, from flags: CGEventFlags) -> CGEventFlags {
+        var result = flags
+        let suppressedSides = suppressed.intersection(sideMask)
+        result.subtract(suppressedSides)
+        for key in ModifierKey.allCases where suppressed.contains(key.familyFlag) || suppressedSides.contains(key.sideFlag) {
+            let twins = ModifierKey.allCases.filter { $0.familyFlag == key.familyFlag }
+            if !twins.contains(where: { result.contains($0.sideFlag) }) { result.remove(key.familyFlag) }
+        }
+        return result
+    }
+
+    private static let sideMask = ModifierKey.allCases.reduce(into: CGEventFlags()) { $0.formUnion($1.sideFlag) }
 
     private static let functionVirtualKeys: Set<CGKeyCode> = [
         122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111,

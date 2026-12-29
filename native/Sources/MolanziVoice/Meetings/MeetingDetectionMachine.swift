@@ -71,7 +71,11 @@ public struct MeetingDetectionMachine: Equatable, Sendable {
         case .ownRecording(let on):
             ownRecording = on
             // An app that took the microphone during our own recording waits its full time again.
-            if !on { active = active.map { Active(app: $0.app, since: now) } }
+            if !on {
+                active = active.map { Active(app: $0.app, since: now) }
+                // The recorded call was left before the recording ended, so the next use of the microphone is another call.
+                if active.isEmpty { offeredThisCall = false }
+            }
         case .dismissed:
             offered = nil
             quietUntil = now + timing.cooldown

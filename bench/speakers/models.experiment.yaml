@@ -1,0 +1,20 @@
+# Every speaker model on the golden set, and two controls: `oracle` knows every voice, `chance` ignores
+# the sound. A model is named after its file in private/models.
+description: "which speaker model recognizes my colleagues best"
+bench: ./private/madbench.yaml
+guard_changes:
+  allow: [harness/model]
+variants:
+  - {name: campplus-zh-en, params: {model: campplus-zh-en}}
+  - {name: campplus-zh, params: {model: campplus-zh}}
+  - {name: eres2netv2-zh, params: {model: eres2netv2-zh}}
+  - {name: redimnet2-b6-cnc2, params: {model: redimnet2-b6-cnc2}}
+  - {name: redimnet2-b6-vb2, params: {model: redimnet2-b6-vb2}}
+  - {name: redimnet2-b6-vox2, params: {model: redimnet2-b6-vox2}}
+  - {name: redimnet2-plus, params: {model: redimnet2-plus}}
+  - {name: titanet-large, params: {model: titanet-large}}
+  - {name: wespeaker-resnet152, params: {model: wespeaker-resnet152}}
+  - {name: wespeaker-resnet293, params: {model: wespeaker-resnet293}}
+  - {name: wespeaker-resnet34, params: {model: wespeaker-resnet34}}
+  - {name: oracle, params: {model: oracle}}
+  - {name: chance, params: {model: chance}}

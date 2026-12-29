@@ -122,4 +122,26 @@ final class MeetingDetectionMachineTests: XCTestCase {
                        "/Applications/Google Chrome.app")
         XCTAssertNil(MeetingApp.outermostAppPath("/usr/bin/sox"))
     }
+
+    func testACallJoinedSoonAfterARecordingEndedIsOffered() {
+        var machine = MeetingDetectionMachine()
+        _ = machine.handle(.microphoneApps([chrome]), at: at(0))
+        XCTAssertEqual(run(&machine, from: 0, to: 3), [.offer(chrome)])
+        _ = machine.handle(.handled, at: at(4))
+        _ = machine.handle(.ownRecording(true), at: at(4))
+        _ = machine.handle(.microphoneApps([]), at: at(100))
+        _ = machine.handle(.ownRecording(false), at: at(115))
+        _ = machine.handle(.microphoneApps([chrome]), at: at(120))
+        XCTAssertEqual(run(&machine, from: 120, to: 125), [.offer(chrome)])
+    }
+
+    func testStoppingARecordingDuringTheCallBringsNoOffer() {
+        var machine = MeetingDetectionMachine()
+        _ = machine.handle(.microphoneApps([chrome]), at: at(0))
+        XCTAssertEqual(run(&machine, from: 0, to: 3), [.offer(chrome)])
+        _ = machine.handle(.handled, at: at(4))
+        _ = machine.handle(.ownRecording(true), at: at(4))
+        _ = machine.handle(.ownRecording(false), at: at(50))
+        XCTAssertEqual(run(&machine, from: 50, to: 90), [])
+    }
 }

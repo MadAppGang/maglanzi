@@ -79,4 +79,44 @@ final class DictationFixesTests: XCTestCase {
         XCTAssertNil(history.records.first?.note)
         XCTAssertTrue(history.matching("monday").isEmpty)
     }
+
+    func testACorrectionSavesTheTranscriptAndLearnsLikeAnEdit() {
+        let history = DictationHistory(url: nil, defaults: UserDefaults(suiteName: UUID().uuidString)!)
+        let fixes = DictationFixes(url: nil, isKnownWord: known)
+        let result = DictationResult(raw: "a", text: "please open a Lanzi now", preset: DictationPreset())
+        history.add(result)
+        let learned = history.correct(result.id, text: "please open Olanzi now ", fixes: fixes)
+        XCTAssertEqual(learned, lesson("please open a Lanzi now", "please open Olanzi now "))
+        XCTAssertEqual(history.records.first?.text, "please open Olanzi now")
+        XCTAssertEqual(history.records.first?.original, "please open a Lanzi now")
+        XCTAssertEqual(fixes.terms, ["Olanzi"])
+        XCTAssertNil(history.correct(result.id, text: "please open Olanzi now", fixes: fixes))
+        XCTAssertNil(history.correct(UUID(), text: "x", fixes: fixes))
+    }
+
+    func testThePlaceOfAPasteIsKeptAndOlderFilesStillLoad() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let defaults = UserDefaults(suiteName: UUID().uuidString)!
+        let history = DictationHistory(url: file, defaults: defaults)
+        let failed = DictationResult(raw: "", text: "", preset: DictationPreset(), failure: "no speech")
+        let result = DictationResult(raw: "a", text: "one", preset: DictationPreset())
+        history.add(result)
+        history.add(failed)
+        XCTAssertEqual(history.lastFinished?.id, result.id)
+        let paste = DictationPaste(processID: 42, bundleIdentifier: "com.example.notes", applicationName: "Notes", elementRole: "AXTextArea", text: "one")
+        history.setPasted(result.id, paste)
+        let reloaded = DictationHistory(url: file, defaults: defaults)
+        reloaded.load()
+        XCTAssertEqual(reloaded.records.first { $0.id == result.id }?.pasted, paste)
+        // Records written before the paste was kept have no such field.
+        var object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [[String: Any]])
+        object = object.map { var record = $0; record["pasted"] = nil; return record }
+        try JSONSerialization.data(withJSONObject: object).write(to: file)
+        let older = DictationHistory(url: file, defaults: defaults)
+        older.load()
+        XCTAssertNil(older.error)
+        XCTAssertEqual(older.records.count, 2)
+        XCTAssertNil(older.records.first { $0.id == result.id }?.pasted)
+    }
 }

@@ -7,6 +7,16 @@ public struct DictationStep: Codable, Equatable, Identifiable, Sendable {
         case sentInstructions, sentText, correcting, corrected, usage, failed, delivered
         /// An early correction of the words heard so far.
         case draft
+        /// The chosen microphone was not connected and the system default input was used.
+        case microphone
+        /// Text recognized in the window the user dictates into.
+        case screen
+        /// An image model's description of that window.
+        case screenDescription
+        /// Screen context, or part of it, could not be used; the dictation went on without it.
+        case screenSkipped
+
+        public static let screenKinds: Set<Kind> = [.screen, .screenDescription, .screenSkipped]
     }
     public var id = UUID()
     /// Seconds since recording was requested.
@@ -28,6 +38,8 @@ public struct DictationDelays: Equatable, Sendable {
     public var transcriptAfterRelease: Double?
     public var firstCorrection: Double?
     public var correction: Double?
+    /// From the start of recording until the screen was read and described.
+    public var screen: Double?
     public var total: Double?
 
     public init(_ steps: [DictationStep]) {
@@ -43,6 +55,7 @@ public struct DictationDelays: Equatable, Sendable {
         transcriptAfterRelease = between(release, first(.transcript))
         firstCorrection = between(first(.sentText), first(.correcting))
         correction = between(first(.sentText), first(.corrected))
+        screen = between(start, steps.last { DictationStep.Kind.screenKinds.contains($0.kind) }?.at)
         total = between(release, last(.delivered) ?? [last(.corrected), last(.transcript)].compactMap { $0 }.max() ?? last(.failed))
     }
 }
@@ -56,6 +69,10 @@ public struct DictationProgress: Equatable, Sendable {
     public var live: Bool
     public var speechModel: String
     public var textModel: String?
+    /// The language the text model translates into, by name; nil when it keeps the spoken language.
+    public var translation: String?
+    /// The window the user dictates into is read for the text model.
+    public var screen = false
 
     public init(id: UUID, started: Date, live: Bool, speechModel: String, textModel: String? = nil) {
         self.id = id
@@ -85,8 +102,29 @@ public struct DictationProgress: Equatable, Sendable {
     private var lastVoice: Date?
     private var anySignal = false
 
+    /// Moments something happened in a stage: a voice arrived, text came from a model.
+    public var signals: [Signal] = []
+    public struct Signal: Equatable, Sendable {
+        public var kind: Stage.Kind
+        public var at: Date
+        public init(kind: Stage.Kind, at: Date) {
+            self.kind = kind
+            self.at = at
+        }
+    }
+    static let signalSpacing = 0.1
+    static let signalLimit = 20_000
+
+    /// One mark per kind every tenth of a second is enough to draw.
+    mutating func signal(_ kind: Stage.Kind, _ now: Date) {
+        if let last = signals.last(where: { $0.kind == kind }), now.timeIntervalSince(last.at) < Self.signalSpacing { return }
+        guard signals.count < Self.signalLimit else { return }
+        signals.append(Signal(kind: kind, at: now))
+    }
+
     mutating func hear(_ level: Float, at now: Date) {
         levels.append(level)
+        if level >= Self.voice { signal(.record, now) }
         history.append(level)
         if levels.count > Self.levelCount { levels.removeFirst(levels.count - Self.levelCount) }
         if level > -90 { anySignal = true }
@@ -97,7 +135,7 @@ public struct DictationProgress: Equatable, Sendable {
     }
 
     public struct Stage: Equatable, Sendable {
-        public enum Kind: Sendable { case record, transcribe, correct }
+        public enum Kind: Sendable { case record, transcribe, correct, screen }
         public var kind: Kind
         public var start: Date
         public var end: Date?
@@ -183,6 +221,9 @@ final class TraceRecorder: @unchecked Sendable {
             case .finished, .failed, .cancelled: value.end(nil, now)
             }
         }
+        let now = Date()
+        if value.transcript != progressValue.transcript || value.interim != progressValue.interim { value.signal(.transcribe, now) }
+        if value.correction != progressValue.correction { value.signal(.correct, now) }
         let changed = value != progressValue
         progressValue = value
         // Delivered in order: the callback only hands the value over.
